@@ -214,14 +214,16 @@ def evaluate_corpus(corpus: Path, profile: str) -> dict:
         metrics.update(name=entry["name"], family=entry.get("family", ""), kind=entry.get("kind", ""))
         results.append(metrics)
 
-    totals = {
-        "tp": sum(item["tp"] for item in results),
-        "fp": sum(item["fp"] for item in results),
-        "labeled_present": sum(item["labeled_present"] for item in results),
-        "labeled_total": sum(item["labeled_total"] for item in results),
-    }
+        totals = {
+            "tp": sum(item["tp"] for item in results),
+            "fp": sum(item["fp"] for item in results),
+            "labeled_present": sum(item["labeled_present"] for item in results),
+            "labeled_total": sum(item["labeled_total"] for item in results),
+            "unverifiable_groups": sum(item.get("unverifiable_groups", 0) for item in results),
+            "labeled_verifiable": sum(item.get("labeled_verifiable", 0) for item in results),
+        }
     totals["fn"] = totals["labeled_present"] - totals["tp"]
-    totals["recall"] = _ratio(totals["tp"], totals["labeled_present"])
+    totals["recall"] = _ratio(totals["tp"], totals["labeled_verifiable"])
     totals["c2_present"] = sum(item["c2_present"] for item in results)
     totals["c2_tp"] = sum(item["c2_tp"] for item in results)
     totals["c2_recall"] = _ratio(totals["c2_tp"], totals["c2_present"])
