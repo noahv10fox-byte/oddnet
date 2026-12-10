@@ -120,11 +120,14 @@ oddnet demo --out suspicious.pcap && oddnet analyze suspicious.pcap
 `--stream` reads one packet at a time and keeps per-flow state only. After
 `--max-flows` live flows (default 5,000) the least recently used flow is
 scored and dropped, so memory stays bounded on a multi-gigabyte capture. A
-synthetic 1.09 GB pcapng with 700,000 short flows runs under 64 MB peak; the
+synthetic 1.09 GB pcapng with 700,000 short flows peaks at 14.3 MB, inside a
+64 MB budget; the
 numbers are in [bench/RESULTS.md](bench/RESULTS.md). Streaming keeps the same
 detectors, with two differences: TCP streams are merged in arrival order, and
 the median flow size for `volume-outlier` is sampled when a capture has more
-than 200,000 flows.
+than 200,000 flows. Scan, beacon and DNS aggregates keep at most 10,000
+sources or domains; a capture with more distinct sources than that loses the
+aggregates for the extra sources in streaming mode.
 
 ### Baseline scoring
 

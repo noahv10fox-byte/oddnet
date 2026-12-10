@@ -134,12 +134,15 @@ class Finding:
 
     @property
     def confidence(self) -> str:
-        score = self.score - 10 if self.flow_incomplete else self.score
-        if score >= 75:
-            return "high"
-        if score >= 55:
-            return "medium"
-        return "low"
+        if self.score >= 75:
+            level = 2
+        elif self.score >= 55:
+            level = 1
+        else:
+            level = 0
+        if self.flow_incomplete:
+            level = max(0, level - 1)
+        return ("low", "medium", "high")[level]
 
     @property
     def fingerprint(self) -> str:

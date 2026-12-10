@@ -21,6 +21,20 @@ def _analyze(frames, **kwargs):
     return analyze(packets_from_bytes(pcap_bytes(records)), Settings(min_score=0, **kwargs))
 
 
+def test_incomplete_flow_keeps_finding_with_lower_confidence():
+    request = b"GET /payload.exe HTTP/1.1\r\nHost: 203.0.113.5\r\n\r\n"
+    frames = [
+        frame(ipv4("10.0.0.5", "203.0.113.5", 6, tcp(50009, 80, 0x02, b"", seq=999))),
+        frame(ipv4("10.0.0.5", "203.0.113.5", 6, tcp(50009, 80, 0x18, request, seq=1000))),
+        frame(ipv4("10.0.0.5", "203.0.113.5", 6, tcp(50009, 80, 0x18, b"tail", seq=5000))),
+    ]
+    result = _analyze(frames)
+    finding = next(item for item in result.findings if item.detector == "http-anomaly")
+    assert finding.flow_incomplete
+    assert finding.confidence == "low"
+    assert finding.evidence["incomplete_reason"] == "gap"
+
+
 def test_credentials_split_across_segments_out_of_order():
     first = b"GET /admin HTTP/1.1\r\nHost: intranet\r\nAuthoriz"
     second = b"ation: Basic dXNlcjpwYXNz\r\n\r\n"
