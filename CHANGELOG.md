@@ -18,7 +18,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with a false-positive test on the clean corpus.
 - `bench/detectors.json` maps every detector to a capture in
   `bench/expected.json`; a detector without an entry fails CI.
-- RECALL.md with measured malware recall and the false negatives explained.
+- `oddnet eval --corpus DIR`: flow-level recall and precision per detector
+  and profile, plus a `--tune` sweep of the beacon thresholds.
+- Streaming reuses `stream.reassemble_ex`, so batch and `--stream` share the
+  same reassembly; a test compares both paths on every bench capture.
+- RECALL.md with measured flow-level malware recall and the false negatives
+  explained one by one.
 - DNS over TCP, with the two-byte length prefix.
 - 16 detectors: port mismatch, DNS tunnel, DNS on a non-standard port,
   NXDOMAIN burst, scan, ARP spoof, ARP flood, cleartext credentials, cleartext

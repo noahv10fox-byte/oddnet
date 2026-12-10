@@ -27,10 +27,11 @@ from .detectors import (
     _tls_anomalies,
 )
 from .flows import Flow, is_internal
+from .stream import MAX_SEGMENTS, reassemble_ex
 
 DEFAULT_MAX_FLOWS = 5_000
 MAX_SAMPLES = 3
-MAX_STREAM = 8192
+STREAM_BUDGET = 8192
 MAX_AGGREGATE_KEYS = 10_000
 
 
@@ -120,11 +121,11 @@ class StreamingAnalyzer:
             if flow.isn < 0:
                 flow.isn = (packet.tcp_seq + 1) & 0xFFFFFFFF
         if packet.proto == "tcp" and packet.payload:
-            if len(flow.stream) < MAX_STREAM:
-                flow.stream = (flow.stream + packet.payload)[:MAX_STREAM]
+            if len(flow.segments) < MAX_SEGMENTS and flow.segment_bytes < STREAM_BUDGET:
+                flow.segments.append((packet.tcp_seq, packet.payload))
+                flow.segment_bytes += len(packet.payload)
             else:
-                flow.incomplete = True
-                flow.incomplete_reason = "limit"
+                flow.segments_dropped += 1
 
     def _feed_arp(self, packet: Packet) -> None:
         if not packet.arp_sender_ip:
@@ -210,6 +211,19 @@ class StreamingAnalyzer:
 
     # -- flush ----------------------------------------------------------
     def _flush(self, flow: Flow) -> None:
+        if flow.segments or flow.segments_dropped:
+            info = reassemble_ex(
+                flow.segments,
+                base_seq=flow.isn if flow.isn >= 0 else None,
+                dropped=flow.segments_dropped,
+            )
+            flow.stream = info.data
+            flow.incomplete = info.incomplete
+            flow.incomplete_reason = info.reason
+            flow.lost_bytes = info.lost_bytes
+            flow.conflict = info.conflict
+            flow.segments = []
+            flow.segment_bytes = 0
         if flow.proto == "tcp" and 53 in (flow.sport, flow.dport) and flow.stream:
             self._tcp_dns(flow)
         single = {flow.key: flow}

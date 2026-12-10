@@ -108,6 +108,9 @@ oddnet analyze huge.pcapng --stream --max-flows 5000
 oddnet baseline clean-day.pcap --out profile.json
 oddnet analyze new-day.pcap --baseline profile.json
 
+# Score a labeled corpus: recall and precision per detector and profile
+oddnet eval --corpus /tmp/oddnet-corpus --profile all --tune
+
 # Check the install and every detector
 oddnet selftest
 
@@ -156,8 +159,9 @@ All thresholds live in `src/oddnet/config.py`. `balanced` is the default.
 
 False positives are measured on the five clean Wireshark captures in
 `bench/captures`; `tests/test_profiles.py` fails if a profile drifts. Real
-malware recall is in [RECALL.md](RECALL.md): `beacon` finds 2 of 6 public C2
-captures on `sensitive`, `dns-tunnel` finds 2 of 2.
+malware recall is in [RECALL.md](RECALL.md): on labelled CTU flows `beacon`
+reaches 3.8 % flow-level recall at `balanced` and 4.3 % at `sensitive`, and
+`dns-tunnel` finds 2 of 2 tunnels.
 
 ### Incomplete flows
 

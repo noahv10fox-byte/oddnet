@@ -865,60 +865,96 @@ def _tls_anomalies(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding
     return findings
 
 
-def _beacon(
+def beacon_candidates(
     packets: Sequence[Packet],
     settings: Settings,
     baseline: Optional[Baseline] = None,
-) -> List[Finding]:
+) -> List[dict]:
+    """Return every connection group with its interval statistics.
+
+    Unlike _beacon this keeps groups that fail a threshold, with score 0.
+    That is what the evaluation needs to explain a false negative.
+    """
     times: Dict[tuple, List[float]] = defaultdict(list)
     for packet in packets:
         if packet.proto != "tcp":
             continue
         if packet.tcp_flags & TH_SYN and not packet.tcp_flags & TH_ACK:
             times[(packet.src, packet.dst, packet.dport)].append(packet.ts)
-    findings = []
+    candidates = []
     for (src, dst, dport), stamps in times.items():
-        if len(stamps) < settings.beacon_min_events:
-            continue
         ordered = sorted(stamps)
         gaps = [later - earlier for earlier, later in zip(ordered, ordered[1:]) if later > earlier]
-        if len(gaps) < 3:
-            continue
-        mean = statistics.mean(gaps)
-        if mean < settings.beacon_min_interval:
-            continue
-        deviation = statistics.pstdev(gaps)
-        cv = deviation / mean if mean else 0.0
+        mean = statistics.mean(gaps) if gaps else 0.0
+        cv = statistics.pstdev(gaps) / mean if mean else 0.0
         known = baseline.periodic(src, dst, dport) if baseline else None
-        if known:
-            known_mean = float(known.get("mean_interval", 0.0))
-            known_cv = float(known.get("cv", 1.0))
-            close = known_mean > 0 and 0.5 * known_mean <= mean <= 1.5 * known_mean
-            if close and cv <= max(0.1, known_cv + 0.1):
-                continue
-            title, score = "Periodicity changed against baseline", 70
-        else:
-            if cv > settings.beacon_cv:
-                continue
-            title, score = "Regular connections to one destination", 65 if cv <= 0.1 else 55
+        reasons = []
+        if len(stamps) < settings.beacon_min_events:
+            reasons.append("few_events")
+        if len(gaps) < 3:
+            reasons.append("few_intervals")
+        if mean < settings.beacon_min_interval:
+            reasons.append("short_interval")
+        if not known and cv > settings.beacon_cv:
+            reasons.append("high_cv")
+        title, score = "", 0
+        if not reasons:
+            if known:
+                known_mean = float(known.get("mean_interval", 0.0))
+                known_cv = float(known.get("cv", 1.0))
+                close = known_mean > 0 and 0.5 * known_mean <= mean <= 1.5 * known_mean
+                if close and cv <= max(0.1, known_cv + 0.1):
+                    reasons.append("matches_baseline")
+                else:
+                    title, score = "Periodicity changed against baseline", 70
+            else:
+                title, score = "Regular connections to one destination", 65 if cv <= 0.1 else 55
+        candidates.append(
+            {
+                "src": src,
+                "dst": dst,
+                "dport": dport,
+                "connections": len(stamps),
+                "mean_interval": mean,
+                "cv": cv,
+                "first_seen": ordered[0] if ordered else 0.0,
+                "last_seen": ordered[-1] if ordered else 0.0,
+                "score": score,
+                "title": title,
+                "reasons": reasons,
+                "baseline_known": bool(known),
+            }
+        )
+    return candidates
+
+
+def _beacon(
+    packets: Sequence[Packet],
+    settings: Settings,
+    baseline: Optional[Baseline] = None,
+) -> List[Finding]:
+    findings = []
+    for candidate in beacon_candidates(packets, settings, baseline):
+        if candidate["score"] <= 0:
+            continue
         findings.append(
             Finding(
                 detector="beacon",
-                title=title,
-                score=score,
-                src=src,
-                dst=dst,
-                dport=dport,
+                title=candidate["title"],
+                score=candidate["score"],
+                src=candidate["src"],
+                dst=candidate["dst"],
+                dport=candidate["dport"],
                 proto="tcp",
                 evidence={
-                    "connections": len(stamps),
-                    "mean_interval": round(mean, 1),
-                    "cv": round(cv, 2),
-                    "baseline_known": bool(known),
+                    "connections": candidate["connections"],
+                    "mean_interval": round(candidate["mean_interval"], 1),
+                    "cv": round(candidate["cv"], 2),
+                    "baseline_known": candidate["baseline_known"],
                 },
                 tags=["T1071", "T1573"],
-                first_seen=ordered[0],
-                last_seen=ordered[-1],
+                first_seen=candidate["first_seen"],
+                last_seen=candidate["last_seen"],
             )
         )
     return findings

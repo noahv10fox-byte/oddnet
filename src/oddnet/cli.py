@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 import sys
 from dataclasses import replace
+from pathlib import Path
 from typing import List, Optional
 
 from . import __version__
@@ -97,6 +99,14 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_MAX_PACKETS,
         help="stop after N packets, 0 means no limit (default %d)" % DEFAULT_MAX_PACKETS,
     )
+
+    evaluation = sub.add_parser("eval", help="flow-level recall and precision on a labeled corpus")
+    evaluation.add_argument("--corpus", required=True, help="directory with manifest.json and packs")
+    evaluation.add_argument(
+        "--profile", choices=PROFILES + ("all",), default="all", help="profile to evaluate, or all (default)"
+    )
+    evaluation.add_argument("--tune", action="store_true", help="sweep beacon event and CV thresholds")
+    evaluation.add_argument("--json", metavar="PATH", help="write the results as JSON")
 
     sub.add_parser("selftest", help="run the built-in synthetic checks")
     demo = sub.add_parser("demo", help="write a synthetic capture with known anomalies")
@@ -283,6 +293,44 @@ def _run_baseline(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_eval(args: argparse.Namespace) -> int:
+    from .eval import (
+        evaluate_corpus,
+        format_eval,
+        format_tuning,
+        tune_thresholds,
+    )
+
+    corpus = os.path.abspath(args.corpus)
+    if not os.path.isdir(corpus):
+        print("oddnet: corpus not found: %s" % corpus, file=sys.stderr)
+        return 2
+    profiles = PROFILES if args.profile == "all" else (args.profile,)
+    results = []
+    for name in profiles:
+        result = evaluate_corpus(Path(corpus), name)
+        results.append(result)
+        print(format_eval(result))
+        print()
+    tuning = tune_thresholds(Path(corpus)) if args.tune else []
+    if tuning:
+        print("beacon threshold sweep (flow level, corpus total)")
+        print(format_tuning(tuning))
+    if args.json:
+        payload = {"results": [_jsonable(result) for result in results], "tuning": tuning}
+        with open(args.json, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, default=str)
+    return 0
+
+
+def _jsonable(result: dict) -> dict:
+    payload = {key: value for key, value in result.items() if key != "captures"}
+    payload["captures"] = [
+        {key: value for key, value in item.items() if key != "findings"} for item in result["captures"]
+    ]
+    return payload
+
+
 def _run_demo(args: argparse.Namespace) -> int:
     blob = demo_capture()
     parent = os.path.dirname(os.path.abspath(args.out))
@@ -300,6 +348,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _run_analyze(args)
     if args.command == "baseline":
         return _run_baseline(args)
+    if args.command == "eval":
+        return _run_eval(args)
     if args.command == "selftest":
         return _run_selftest(args)
     if args.command == "demo":
