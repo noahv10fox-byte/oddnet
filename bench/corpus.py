@@ -75,10 +75,9 @@ def main() -> int:
             with zipfile.ZipFile(target) as archive:
                 member = next(item for item in archive.namelist() if item.endswith(".pcap"))
                 archive.extract(member, root, pwd=b"infected")
-            pcap = root / Path(member).name
+            pcap = next(root.rglob(Path(member).name))
         else:
-            pcap = root / (name + ".pcap")
-            target.rename(pcap)
+            pcap = target
         entries.append({"name": name, "family": family, "kind": "botnet", "pcap": pcap.name})
     (root / "manifest.json").write_text(json.dumps({"captures": entries}, indent=2), encoding="utf-8")
     print("wrote %s with %d captures" % (root / "manifest.json", len(entries)))
