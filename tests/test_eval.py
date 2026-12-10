@@ -11,7 +11,6 @@ from oddnet.eval import (
 )
 from oddnet.samples import demo_capture  # noqa: F401
 
-
 LABELS = """StartTime\tDur\tProto\tSrcAddr\tSport\tDir\tDstAddr\tDport\tState\ttsTos\tdTos\tTotPkts\tTotBytes\tLabel
 1970/01/01 01:00:00.000000\t1.0\ttcp\t10.0.0.5\t40000\t->\t203.0.113.5\t80\tCON\t\t\t2\t120\tflow=From-Botnet-V1-TCP
 1970/01/01 01:00:01.000000\t1.0\ttcp\t10.0.0.5\t40001\t->\t203.0.113.5\t80\tCON\t\t\t2\t120\tflow=Background
