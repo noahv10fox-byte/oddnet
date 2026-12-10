@@ -58,19 +58,27 @@ def read_labels(path: Path) -> List[LabelFlow]:
             continue
         record = dict(zip(header, fields))
         try:
+            proto = str(record.get("Proto", ""))
+            src = str(record.get("SrcAddr", ""))
+            sport = int(float(record.get("Sport") or 0))
+            dst = str(record.get("DstAddr", ""))
+            dport = int(float(record.get("Dport") or 0))
+            label = str(record.get("Label", ""))
+            packets = int(float(record.get("TotPkts") or 0))
+            bytes_ = int(float(record.get("TotBytes") or 0))
             rows.append(
                 LabelFlow(
-                    proto=record.get("Proto", "").lower(),
-                    src=record.get("SrcAddr", ""),
-                    sport=int(record.get("Sport") or 0),
-                    dst=record.get("DstAddr", ""),
-                    dport=int(record.get("Dport") or 0),
-                    label=record.get("Label", ""),
-                    packets=int(record.get("TotPkts") or 0),
-                    bytes=int(record.get("TotBytes") or 0),
+                    proto=proto.strip().lower(),
+                    src=src.strip(),
+                    sport=sport,
+                    dst=dst.strip(),
+                    dport=dport,
+                    label=label.strip(),
+                    packets=packets,
+                    bytes=bytes_,
                 )
             )
-        except ValueError:
+        except (ValueError, TypeError):
             continue
     return rows
 
@@ -131,11 +139,15 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
     c2_groups = {group for group, count in counts.items() if count >= 10}
     c2_pairs = {frozenset((group[0], group[1])) for group in c2_groups}
 
+    label_groups = {(label.src, label.dst, label.dport) for label in positives}
+
     rows = []
     true_positive = 0
     positive_flows = 0
     c2_flows = 0
     c2_hits = 0
+    labeled_verifiable = 0
+    unverifiable_groups = 0
     hit_groups = set()
     for key, label in present.items():
         flow = flows[key]
@@ -171,11 +183,19 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
             }
         )
 
+    # Only labeled flows whose group matches a label group are verifiable.
+    # A group can be verifiable from more than one label row; count groups, not rows.
+    present_groups = {key for key, _ in present.items() if flows[key].proto == "tcp"}
+    verifiable_groups = present_groups & label_groups
+    labeled_verifiable = len(verifiable_groups)
+    unverifiable_groups = len(present_groups - label_groups)
     group_tp = len(hit_groups)
     return {
         "packets": len(packets),
         "labeled_present": positive_flows,
         "labeled_total": len(positives),
+        "labeled_verifiable": labeled_verifiable,
+        "unverifiable_groups": unverifiable_groups,
         "matched_by": "flow" if exact & set(flows) else ("host_pair" if use_pairs else "none"),
         "tp": true_positive,
         "c2_present": c2_flows,
