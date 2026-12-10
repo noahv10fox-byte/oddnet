@@ -31,6 +31,7 @@ from .flows import Flow, is_internal
 DEFAULT_MAX_FLOWS = 5_000
 MAX_SAMPLES = 3
 MAX_STREAM = 8192
+MAX_AGGREGATE_KEYS = 10_000
 
 
 class StreamingAnalyzer:
@@ -139,12 +140,15 @@ class StreamingAnalyzer:
     def _feed_tcp(self, packet: Packet) -> None:
         flags = packet.tcp_flags
         if flags & TH_SYN and not flags & TH_ACK:
-            peers = self.scan_attempts[packet.src]
-            if len(peers) < 5000:
-                peers.add((packet.dst, packet.dport))
-            stamps = self.beacon_times[(packet.src, packet.dst, packet.dport)]
-            if len(stamps) < 500:
-                stamps.append(packet.ts)
+            if packet.src in self.scan_attempts or len(self.scan_attempts) < MAX_AGGREGATE_KEYS:
+                peers = self.scan_attempts[packet.src]
+                if len(peers) < 5000:
+                    peers.add((packet.dst, packet.dport))
+            beacon_key = (packet.src, packet.dst, packet.dport)
+            if beacon_key in self.beacon_times or len(self.beacon_times) < MAX_AGGREGATE_KEYS:
+                stamps = self.beacon_times[beacon_key]
+                if len(stamps) < 500:
+                    stamps.append(packet.ts)
         elif flags & TH_SYN and flags & TH_ACK:
             self.scan_answered.add((packet.dst, packet.src, packet.sport))
         if flags == 0:
@@ -175,6 +179,8 @@ class StreamingAnalyzer:
             return
         record = self.dns_bases.get(base)
         if record is None:
+            if len(self.dns_bases) >= MAX_AGGREGATE_KEYS:
+                return
             record = self.dns_bases[base] = {
                 "queries": 0,
                 "labels": set(),
