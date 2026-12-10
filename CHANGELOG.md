@@ -11,6 +11,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   TCP, UDP, ICMP and ARP.
 - IPv4 and IPv6 fragment reassembly.
 - TCP stream reassembly, so a header or login split over segments is detected.
+  Incomplete flows are marked `flow_incomplete` (gap, byte cap or dropped
+  segments) and keep their findings at one confidence level less.
+- Bounded streaming mode (`--stream`, `--max-flows`) with LRU eviction.
+- Threshold profiles `strict`, `balanced` and `sensitive` in `config.py`,
+  with a false-positive test on the clean corpus.
+- `bench/detectors.json` maps every detector to a capture in
+  `bench/expected.json`; a detector without an entry fails CI.
+- RECALL.md with measured malware recall and the false negatives explained.
 - DNS over TCP, with the two-byte length prefix.
 - 16 detectors: port mismatch, DNS tunnel, DNS on a non-standard port,
   NXDOMAIN burst, scan, ARP spoof, ARP flood, cleartext credentials, cleartext
@@ -36,6 +44,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Known limits
 
-- No live capture and no streaming.
+- No live capture.
 - Encrypted payloads are opaque.
 - Baseline periodicity needs at least 10 connections per destination.

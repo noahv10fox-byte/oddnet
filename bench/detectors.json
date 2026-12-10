@@ -1,0 +1,18 @@
+{
+  "port-mismatch": "demo.pcap",
+  "dns-tunnel": "demo.pcap",
+  "dns-unusual-port": "dns_port.pcap",
+  "dns-nxdomain": "demo.pcap",
+  "scan": "demo.pcap",
+  "arp-spoof": "demo.pcap",
+  "arp-flood": "arp-storm.pcap",
+  "cleartext-credentials": "demo.pcap",
+  "cleartext-protocol": "dns-remoteshell.pcap",
+  "suspicious-port": "demo.pcap",
+  "tcp-anomaly": "demo.pcap",
+  "http-anomaly": "demo.pcap",
+  "tls-anomaly": "fix-ssl.pcap",
+  "beacon": "demo.pcap",
+  "volume-outlier": "demo.pcap",
+  "icmp-tunnel": "demo.pcap"
+}

@@ -4,6 +4,13 @@ from oddnet.cli import main
 from oddnet.samples import clean_capture, demo_capture, pcap_bytes
 
 
+def test_stream_mode_reads_a_capture(tmp_path):
+    capture = tmp_path / "demo.pcap"
+    capture.write_bytes(demo_capture())
+    code = main(["analyze", str(capture), "--stream", "--max-flows", "4", "--quiet"])
+    assert code == 1
+
+
 def test_analyze_demo_writes_json_and_exits_one(tmp_path):
     capture = tmp_path / "demo.pcap"
     capture.write_bytes(demo_capture())

@@ -6,12 +6,14 @@ import argparse
 import ipaddress
 import os
 import sys
+from dataclasses import replace
 from typing import List, Optional
 
 from . import __version__
 from .baseline import Baseline
 from .capture import CaptureError, packets_from_bytes, read_packets
-from .detectors import Finding, Settings, analyze
+from .config import PROFILES, settings_for
+from .detectors import Analysis, Finding, Settings, analyze
 from .report import format_table, summary_line, to_json, to_markdown
 from .samples import clean_capture, demo_capture
 
@@ -50,7 +52,12 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("captures", nargs="+", metavar="CAPTURE", help=".pcap, .pcapng or .gz file")
     run.add_argument("--json", metavar="PATH", help="write JSON report ('-' for stdout)")
     run.add_argument("--markdown", metavar="PATH", help="write a Markdown report")
-    run.add_argument("--min-score", type=int, default=40, help="hide findings below this score (default 40)")
+    run.add_argument(
+        "--profile", choices=PROFILES, default="balanced", help="threshold profile (default balanced)"
+    )
+    run.add_argument(
+        "--min-score", type=int, default=None, help="hide findings below this score (overrides the profile)"
+    )
     run.add_argument(
         "--fail-on",
         choices=["none", "low", "medium", "high"],
@@ -64,9 +71,15 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="IP_OR_CIDR",
         help="ignore findings where src or dst matches (repeatable)",
     )
-    run.add_argument("--scan-ports", type=int, default=10, help="ports that make a vertical scan")
-    run.add_argument("--scan-hosts", type=int, default=10, help="hosts that make a horizontal scan")
+    run.add_argument("--scan-ports", type=int, default=None, help="ports that make a vertical scan")
+    run.add_argument("--scan-hosts", type=int, default=None, help="hosts that make a horizontal scan")
     run.add_argument("--baseline", metavar="PATH", help="compare against a saved baseline profile")
+    run.add_argument(
+        "--stream", action="store_true", help="bounded streaming mode: one packet at a time, LRU flow budget"
+    )
+    run.add_argument(
+        "--max-flows", type=int, default=5000, help="flows kept in memory in --stream mode (default 5000)"
+    )
     run.add_argument(
         "--max-packets",
         type=int,
@@ -134,14 +147,58 @@ def _collect(paths: List[str], limit: int):
     return packets, None
 
 
-def _run_analyze(args: argparse.Namespace) -> int:
-    packets, error = _collect(args.captures, args.max_packets)
-    if error:
-        print("oddnet: %s" % error, file=sys.stderr)
-        return 2
-    if not packets:
+def _settings_for_args(args: argparse.Namespace) -> Settings:
+    settings = settings_for(args.profile)
+    overrides = {}
+    if args.min_score is not None:
+        overrides["min_score"] = max(0, args.min_score)
+    if args.scan_ports is not None:
+        overrides["scan_ports"] = args.scan_ports
+    if args.scan_hosts is not None:
+        overrides["scan_hosts"] = args.scan_hosts
+    if overrides:
+        settings = replace(settings, **overrides)
+    return settings
+
+
+def _stream_analysis(
+    args: argparse.Namespace, settings: Settings, baseline: Optional[Baseline]
+) -> Optional[Analysis]:
+    from .engine import StreamingAnalyzer
+
+    analyzer = StreamingAnalyzer(settings, baseline, args.max_flows)
+    limit = args.max_packets
+    stopped = False
+    for path in args.captures:
+        try:
+            for packet in read_packets(path):
+                analyzer.feed(packet)
+                if limit and analyzer.packets >= limit:
+                    stopped = True
+                    break
+        except (OSError, CaptureError) as exc:
+            print("oddnet: cannot read %s: %s" % (path, exc), file=sys.stderr)
+            return None
+        if stopped:
+            break
+    if stopped:
+        print("oddnet: stopped after %d packets (use --max-packets 0 for no limit)" % limit, file=sys.stderr)
+    if not analyzer.packets:
         print("oddnet: no packets parsed", file=sys.stderr)
-        return 3
+        return None
+    return Analysis(
+        packets=[],
+        flows={},
+        findings=analyzer.finish(),
+        total_bytes=analyzer.total_bytes,
+        first_seen=analyzer.first_seen,
+        last_seen=analyzer.last_seen,
+        flow_count=analyzer.flow_count,
+    )
+
+
+def _run_analyze(args: argparse.Namespace) -> int:
+    settings = _settings_for_args(args)
 
     baseline = None
     if args.baseline:
@@ -151,10 +208,20 @@ def _run_analyze(args: argparse.Namespace) -> int:
             print("oddnet: cannot read baseline %s: %s" % (args.baseline, exc), file=sys.stderr)
             return 2
 
-    settings = Settings(
-        scan_ports=args.scan_ports, scan_hosts=args.scan_hosts, min_score=max(0, args.min_score)
-    )
-    analysis = analyze(packets, settings, baseline)
+    if args.stream:
+        streamed = _stream_analysis(args, settings, baseline)
+        if streamed is None:
+            return 3
+        analysis = streamed
+    else:
+        packets, error = _collect(args.captures, args.max_packets)
+        if error:
+            print("oddnet: %s" % error, file=sys.stderr)
+            return 2
+        if not packets:
+            print("oddnet: no packets parsed", file=sys.stderr)
+            return 3
+        analysis = analyze(packets, settings, baseline)
     networks = _parse_networks(args.allow)
     if networks:
         analysis.findings = [f for f in analysis.findings if not _allowed(f, networks)]

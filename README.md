@@ -98,6 +98,12 @@ oddnet analyze capture.pcap --top 5 --max-packets 200000
 # Tune the scanners
 oddnet analyze capture.pcap --scan-ports 20 --scan-hosts 25
 
+# Pick a threshold profile (strict, balanced, sensitive)
+oddnet analyze capture.pcap --profile sensitive
+
+# Bounded memory on a huge pcapng: 5,000 live flows, LRU eviction
+oddnet analyze huge.pcapng --stream --max-flows 5000
+
 # Baseline: learn what is normal, then compare new traffic to it
 oddnet baseline clean-day.pcap --out profile.json
 oddnet analyze new-day.pcap --baseline profile.json
@@ -108,6 +114,17 @@ oddnet selftest
 # Write a synthetic capture with known anomalies, then analyze it
 oddnet demo --out suspicious.pcap && oddnet analyze suspicious.pcap
 ```
+
+### Streaming
+
+`--stream` reads one packet at a time and keeps per-flow state only. After
+`--max-flows` live flows (default 5,000) the least recently used flow is
+scored and dropped, so memory stays bounded on a multi-gigabyte capture. A
+synthetic 1.09 GB pcapng with 700,000 short flows runs under 64 MB peak; the
+numbers are in [bench/RESULTS.md](bench/RESULTS.md). Streaming keeps the same
+detectors, with two differences: TCP streams are merged in arrival order, and
+the median flow size for `volume-outlier` is sampled when a capture has more
+than 200,000 flows.
 
 ### Baseline scoring
 
@@ -123,6 +140,28 @@ known periodic destination stops scoring unless its interval changes.
 A flow below 250 KB never scores as a volume outlier. Periodicity needs 10
 connections, a mean interval of 5 seconds or more, and a CV of 0.2 or less.
 The full weights are in [docs/baseline.md](docs/baseline.md).
+
+### Profiles
+
+All thresholds live in `src/oddnet/config.py`. `balanced` is the default.
+
+| Profile | min score | scan | beacon | DNS tunnel | clean-corpus false positives |
+| --- | --- | --- | --- | --- | --- |
+| `strict` | 60 | 15 ports/hosts | 12 events, CV 0.2 | 12 subdomains, 35-char labels | 0 |
+| `balanced` | 40 | 10 ports/hosts | 10 events, CV 0.2 | 10 subdomains, 30-char labels | 0 |
+| `sensitive` | 40 | 6 ports/hosts | 6 events, CV 0.3, 1 s | 5 subdomains, 25-char labels | 0 |
+
+False positives are measured on the five clean Wireshark captures in
+`bench/captures`; `tests/test_profiles.py` fails if a profile drifts. Real
+malware recall is in [RECALL.md](RECALL.md): `beacon` finds 2 of 6 public C2
+captures on `sensitive`, `dns-tunnel` finds 2 of 2.
+
+### Incomplete flows
+
+A TCP flow with a missing segment, a cap hit or lost segments is marked
+`flow_incomplete`. Its findings are still reported, with one confidence level
+less (a 60 becomes low, not medium) and `incomplete_reason` plus `lost_bytes`
+in the evidence. A gap never hides a finding silently; it only lowers it.
 
 ## Output
 

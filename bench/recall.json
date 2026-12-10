@@ -1,0 +1,47 @@
+{
+  "note": "Public captures with real malware or real DNS tunnels. Not committed. bench/recall.py downloads them.",
+  "captures": [
+    {
+      "name": "ctu9a.pcap",
+      "url": "https://mcfp.felk.cvut.cz/publicDatasets/CTU-Malware-Capture-Botnet-9/2013-08-20_captureWin5.pcap",
+      "sha256": "1499afa3586ac8b8385b44ede088b128b07ea7b120bd12bd335c9679e7fd9c28",
+      "kind": "botnet"
+    },
+    {
+      "name": "ctu14.pcap",
+      "url": "https://mcfp.felk.cvut.cz/publicDatasets/CTU-Malware-Capture-Botnet-14/2013-10-18_capture-win15.pcap",
+      "sha256": "596798be50a7f50d06d3dca98afd627579e41e3cec504bd221ee34e4249c0176",
+      "kind": "botnet"
+    },
+    {
+      "name": "ctu22.pcap",
+      "url": "https://mcfp.felk.cvut.cz/publicDatasets/CTU-Malware-Capture-Botnet-22/2013-11-06_capture-win8.pcap",
+      "sha256": "0ed2b9e9b3dd576f48672da31becec55492e5a5ebdda7850d2138ab275ee185f",
+      "kind": "botnet"
+    },
+    {
+      "name": "ctu2.pcap",
+      "url": "https://mcfp.felk.cvut.cz/publicDatasets/CTU-Malware-Capture-Botnet-2/2013-08-20_capture-win2.pcap",
+      "sha256": "57c391393fa957c3e8833935de3e922ada05b08b5d75723ae9d4caeaed5047be",
+      "kind": "botnet"
+    },
+    {
+      "name": "ctu23.pcap",
+      "url": "https://mcfp.felk.cvut.cz/publicDatasets/CTU-Malware-Capture-Botnet-23/2013-11-06_capture-win12.pcap",
+      "sha256": "47bc877480dbe9b4d4130e771aa371789816a2169661dc158c202b811fe7f881",
+      "kind": "botnet"
+    },
+    {
+      "name": "iodine-elastic.pcap",
+      "url": "https://github.com/elastic/examples/raw/refs/heads/master/Security%20Analytics/dns_tunnel_detection/dns-tunnel-iodine.pcap",
+      "sha256": "91fd221e07107507c8327a9d9487cd7f7531a1fd87cf543b1a76160ff0609b7b",
+      "kind": "dns-tunnel"
+    },
+    {
+      "name": "dnscat2-acm.pcap",
+      "url": "https://www.dropbox.com/s/j5le068uz8n69wk/dnscat2_dns_tunneling_1hr.pcap?dl=1",
+      "sha256": "b1056baaa15c441aa9fadd23885818db069f3cc5b560dc4f8a184d3494f3d3bd",
+      "kind": "dns-tunnel"
+    }
+  ]
+}

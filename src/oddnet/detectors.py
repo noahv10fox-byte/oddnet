@@ -21,6 +21,25 @@ from .baseline import Baseline
 from .capture import TH_ACK, TH_FIN, TH_SYN, Packet
 from .flows import Flow, build_flows, is_internal
 
+DETECTOR_NAMES = (
+    "port-mismatch",
+    "dns-tunnel",
+    "dns-unusual-port",
+    "dns-nxdomain",
+    "scan",
+    "arp-spoof",
+    "arp-flood",
+    "cleartext-credentials",
+    "cleartext-protocol",
+    "suspicious-port",
+    "tcp-anomaly",
+    "http-anomaly",
+    "tls-anomaly",
+    "beacon",
+    "volume-outlier",
+    "icmp-tunnel",
+)
+
 HTTP_PORTS = {80, 8000, 8008, 8080, 8081, 8888, 3128}
 TLS_PORTS = {443, 8443, 9443, 4443}
 HTTP_METHODS = (
@@ -111,12 +130,14 @@ class Finding:
     tags: List[str] = field(default_factory=list)
     first_seen: float = 0.0
     last_seen: float = 0.0
+    flow_incomplete: bool = False
 
     @property
     def confidence(self) -> str:
-        if self.score >= 75:
+        score = self.score - 10 if self.flow_incomplete else self.score
+        if score >= 75:
             return "high"
-        if self.score >= 55:
+        if score >= 55:
             return "medium"
         return "low"
 
@@ -141,6 +162,7 @@ class Finding:
             "tags": self.tags,
             "first_seen": round(self.first_seen, 6),
             "last_seen": round(self.last_seen, 6),
+            "flow_incomplete": self.flow_incomplete,
         }
 
 
@@ -153,6 +175,11 @@ class Analysis:
     first_seen: float = 0.0
     last_seen: float = 0.0
     baseline_hosts: int = 0
+    flow_count: int = 0
+
+    @property
+    def n_flows(self) -> int:
+        return self.flow_count or len(self.flows)
 
     @property
     def duration(self) -> float:
@@ -184,6 +211,14 @@ def analyze(
     findings += _beacon(packet_list, settings, baseline)
     findings += _volume_outlier(flows, settings, baseline)
     findings += _icmp_tunnel(packet_list, settings)
+
+    for finding in findings:
+        flow = flows.get((finding.src, finding.dst, finding.sport, finding.dport, finding.proto))
+        if flow is not None and flow.incomplete:
+            finding.flow_incomplete = True
+            finding.evidence["flow_incomplete"] = True
+            finding.evidence.setdefault("incomplete_reason", flow.incomplete_reason)
+            finding.evidence.setdefault("lost_bytes", flow.lost_bytes)
     findings = [f for f in _dedupe(findings) if f.score >= settings.min_score]
     findings.sort(key=lambda f: (-f.score, f.detector, f.src))
     times = [p.ts for p in packet_list]
@@ -401,8 +436,11 @@ def _dns_tunnel(packets: Sequence[Packet], flows: Dict[tuple, Flow], settings: S
         if record["response_bytes"] >= 4096 or record["max_answer"] >= 512:
             score += 15
             reasons.append("large answers")
+        if record["queries"] >= 100:
+            score += 15
+            reasons.append("query volume")
         strong = unique >= settings.dns_unique_subdomains and bool(
-            {"long labels", "high entropy labels"} & set(reasons)
+            {"long labels", "high entropy labels", "TXT/NULL queries", "query volume"} & set(reasons)
         )
         if score < 55 or not strong:
             continue

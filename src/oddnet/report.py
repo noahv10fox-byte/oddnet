@@ -25,7 +25,7 @@ def summary_line(analysis: Analysis) -> str:
         "findings: %d (high %d, medium %d, low %d)"
         % (
             len(analysis.packets),
-            len(analysis.flows),
+            analysis.n_flows,
             analysis.total_bytes / 1024.0,
             _utc(analysis.first_seen),
             _utc(analysis.last_seen),
@@ -97,7 +97,7 @@ def to_dict(analysis: Analysis) -> dict:
         "tool": {"name": "oddnet", "version": __version__},
         "capture": {
             "packets": len(analysis.packets),
-            "flows": len(analysis.flows),
+            "flows": analysis.n_flows,
             "bytes": analysis.total_bytes,
             "first_seen": _utc(analysis.first_seen),
             "last_seen": _utc(analysis.last_seen),
@@ -118,7 +118,7 @@ def to_markdown(analysis: Analysis) -> str:
         "# oddnet report",
         "",
         "Packets: %d  |  Flows: %d  |  Window: %s to %s"
-        % (len(analysis.packets), len(analysis.flows), _utc(analysis.first_seen), _utc(analysis.last_seen)),
+        % (len(analysis.packets), analysis.n_flows, _utc(analysis.first_seen), _utc(analysis.last_seen)),
         "",
         "| Score | Confidence | Detector | Flow | Evidence |",
         "| --- | --- | --- | --- | --- |",
