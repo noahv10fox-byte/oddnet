@@ -1,0 +1,859 @@
+"""Detectors for unusual traffic.
+
+Every detector reads parsed packets or flows and returns findings. A finding
+carries a score from 0 to 100 and a confidence label. Scores rank work for a
+human; they are not proof.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import re
+import statistics
+import struct
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from . import dns
+from .capture import TH_ACK, TH_FIN, TH_SYN, Packet
+from .flows import Flow, build_flows, is_internal
+
+HTTP_PORTS = {80, 8000, 8008, 8080, 8081, 8888, 3128}
+TLS_PORTS = {443, 8443, 9443, 4443}
+HTTP_METHODS = (
+    b"GET ", b"POST ", b"PUT ", b"HEAD ", b"DELETE ", b"OPTIONS ", b"PATCH ", b"CONNECT ",
+)
+
+# Ports that show up in backdoors, IRC bots and proxies more often than in
+# normal business traffic. Port alone is weak evidence, so the score is low.
+SUSPICIOUS_PORTS = {
+    4444: "common backdoor", 4445: "common backdoor", 1337: "common backdoor",
+    31337: "Back Orifice", 12345: "NetBus", 54321: "backdoor",
+    6667: "IRC", 6668: "IRC", 6669: "IRC", 9001: "Tor", 9050: "Tor proxy",
+    1080: "SOCKS", 5555: "ADB / backdoor",
+}
+
+CLEARTEXT_PORTS = {
+    21: ("FTP control", 55), 23: ("Telnet", 60), 25: ("SMTP", 45),
+    110: ("POP3", 50), 143: ("IMAP", 50), 513: ("rlogin", 55),
+}
+
+CRED_PATTERNS = (
+    ("HTTP Basic auth", re.compile(rb"authorization:\s*basic\s+[A-Za-z0-9+/=]{4,}", re.I)),
+    ("HTTP password field", re.compile(rb"[?&]password=[^&\s\r\n]{1,64}", re.I)),
+    ("FTP login", re.compile(rb"(?:^|\r\n)\s*(?:USER|PASS)\s+\S+", re.I)),
+)
+
+REQUEST_LINE = re.compile(rb"^(GET|POST|HEAD|PUT|DELETE|OPTIONS|PATCH|CONNECT) (\S+) HTTP/1\.[01]")
+EXECUTABLE_PATH = re.compile(rb"\.(exe|dll|scr|js|vbs|ps1|hta|jar|msi|bat|cmd)(?:[?\s]|$)", re.I)
+SCRIPTED_UA = re.compile(
+    rb"user-agent:\s*(curl|wget|python-requests|python-urllib|go-http-client|powershell|"
+    rb"nmap|masscan|zgrab|libwww-perl|java/\d)",
+    re.I,
+)
+HOST_HEADER = re.compile(rb"host:\s*([^\r\n]+)", re.I)
+
+
+@dataclass
+class Settings:
+    min_score: int = 40
+    scan_ports: int = 10
+    scan_hosts: int = 10
+    dns_label_len: int = 40
+    dns_entropy: float = 3.6
+    dns_unique_subdomains: int = 8
+    nxdomain_min: int = 20
+    large_flow_bytes: int = 1_000_000
+    volume_ratio: float = 10.0
+    icmp_payload: int = 64
+    icmp_packets: int = 20
+    arp_flood_packets: int = 50
+    beacon_min_events: int = 10
+    beacon_cv: float = 0.2
+    beacon_min_interval: float = 5.0
+
+
+@dataclass
+class Finding:
+    detector: str
+    title: str
+    score: int
+    src: str
+    dst: str
+    sport: int = 0
+    dport: int = 0
+    proto: str = ""
+    evidence: Dict[str, object] = field(default_factory=dict)
+    tags: List[str] = field(default_factory=list)
+    first_seen: float = 0.0
+    last_seen: float = 0.0
+
+    @property
+    def confidence(self) -> str:
+        if self.score >= 75:
+            return "high"
+        if self.score >= 55:
+            return "medium"
+        return "low"
+
+    @property
+    def fingerprint(self) -> str:
+        raw = "%s|%s|%s|%d|%d" % (self.detector, self.src, self.dst, self.sport, self.dport)
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+    def to_dict(self) -> dict:
+        return {
+            "detector": self.detector,
+            "title": self.title,
+            "score": self.score,
+            "confidence": self.confidence,
+            "fingerprint": self.fingerprint,
+            "src": self.src,
+            "dst": self.dst,
+            "sport": self.sport,
+            "dport": self.dport,
+            "proto": self.proto,
+            "evidence": self.evidence,
+            "tags": self.tags,
+            "first_seen": round(self.first_seen, 6),
+            "last_seen": round(self.last_seen, 6),
+        }
+
+
+@dataclass
+class Analysis:
+    packets: List[Packet]
+    flows: Dict[Tuple[str, str, int, int, str], Flow]
+    findings: List[Finding]
+    total_bytes: int = 0
+    first_seen: float = 0.0
+    last_seen: float = 0.0
+
+    @property
+    def duration(self) -> float:
+        return max(0.0, self.last_seen - self.first_seen)
+
+
+def analyze(packets: Sequence[Packet], settings: Optional[Settings] = None) -> Analysis:
+    settings = settings or Settings()
+    packet_list = list(packets)
+    flows = build_flows(packet_list)
+    findings: List[Finding] = []
+    findings += _port_mismatch(flows, settings)
+    findings += _dns_tunnel(packet_list, settings)
+    findings += _dns_unusual_port(packet_list, settings)
+    findings += _dns_nxdomain(packet_list, settings)
+    findings += _scan(packet_list, settings)
+    findings += _arp_spoof(packet_list, settings)
+    findings += _arp_flood(packet_list, settings)
+    findings += _cleartext_credentials(flows, settings)
+    findings += _cleartext_protocols(flows, settings)
+    findings += _suspicious_ports(flows, settings)
+    findings += _tcp_anomalies(packet_list, settings)
+    findings += _http_anomalies(flows, settings)
+    findings += _tls_anomalies(flows, settings)
+    findings += _beacon(packet_list, settings)
+    findings += _volume_outlier(flows, settings)
+    findings += _icmp_tunnel(packet_list, settings)
+    findings = [f for f in _dedupe(findings) if f.score >= settings.min_score]
+    findings.sort(key=lambda f: (-f.score, f.detector, f.src))
+    times = [p.ts for p in packet_list]
+    return Analysis(
+        packets=packet_list,
+        flows=flows,
+        findings=findings,
+        total_bytes=sum(p.size for p in packet_list),
+        first_seen=min(times) if times else 0.0,
+        last_seen=max(times) if times else 0.0,
+    )
+
+
+def _dedupe(findings: Sequence[Finding]) -> List[Finding]:
+    best: Dict[Tuple[str, str, str, int], Finding] = {}
+    for finding in findings:
+        key = (finding.detector, finding.src, finding.dst, finding.dport)
+        current = best.get(key)
+        if current is None or finding.score > current.score:
+            best[key] = finding
+    return list(best.values())
+
+
+def _signature(payload: bytes) -> Optional[str]:
+    head = payload[:16]
+    if head.startswith(HTTP_METHODS) or head.startswith(b"HTTP/1."):
+        return "http"
+    if len(payload) >= 3 and payload[0] == 0x16 and payload[1] == 0x03:
+        return "tls"
+    if head.startswith(b"SSH-"):
+        return "ssh"
+    return None
+
+
+def tls_sni(payload: bytes) -> Optional[str]:
+    """Return the SNI of a TLS ClientHello, "" when it has none, None if not a hello."""
+    try:
+        if len(payload) < 9 or payload[0] != 0x16 or payload[5] != 0x01:
+            return None
+        body = payload[9:]
+        if len(body) < 35:
+            return None
+        offset = 34
+        session_len = body[offset]
+        offset += 1 + session_len
+        cipher_len = struct.unpack("!H", body[offset:offset + 2])[0]
+        offset += 2 + cipher_len
+        compression_len = body[offset]
+        offset += 1 + compression_len
+        if offset + 2 > len(body):
+            return ""
+        extensions_len = struct.unpack("!H", body[offset:offset + 2])[0]
+        offset += 2
+        end = min(len(body), offset + extensions_len)
+        while offset + 4 <= end:
+            ext_type, ext_len = struct.unpack("!HH", body[offset:offset + 4])
+            offset += 4
+            if ext_type == 0:
+                data = body[offset:offset + ext_len]
+                if len(data) >= 5 and data[2] == 0:
+                    name_len = struct.unpack("!H", data[3:5])[0]
+                    return data[5:5 + name_len].decode("latin-1").lower()
+                return ""
+            offset += ext_len
+    except (IndexError, struct.error):
+        return None
+    return ""
+
+
+def _port_mismatch(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    groups: Dict[tuple, Finding] = {}
+    for flow in flows.values():
+        if flow.proto != "tcp":
+            continue
+        signature = None
+        for sample in flow.samples:
+            signature = _signature(sample)
+            if signature:
+                break
+        if signature is None:
+            continue
+        if signature == "http" and flow.dport in TLS_PORTS:
+            score, title = 65, "Plaintext HTTP on a TLS port"
+        elif signature == "http" and flow.dport not in HTTP_PORTS:
+            score, title = 35, "HTTP on an unusual port"
+        elif signature == "tls" and flow.dport in HTTP_PORTS:
+            score, title = 35, "TLS on a plaintext HTTP port"
+        elif signature == "ssh" and flow.dport != 22:
+            score, title = 30, "SSH on an unusual port"
+        else:
+            continue
+        key = (flow.src, flow.dst, flow.dport, title)
+        finding = groups.get(key)
+        if finding is None:
+            groups[key] = Finding(
+                detector="port-mismatch",
+                title=title,
+                score=score,
+                src=flow.src,
+                dst=flow.dst,
+                sport=flow.sport,
+                dport=flow.dport,
+                proto=flow.proto,
+                evidence={"protocol": signature, "port": flow.dport,
+                          "flows": 1, "bytes": flow.bytes},
+                tags=["T1571"],
+                first_seen=flow.first_seen,
+                last_seen=flow.last_seen,
+            )
+        else:
+            finding.evidence["flows"] = int(finding.evidence["flows"]) + 1
+            finding.evidence["bytes"] = int(finding.evidence["bytes"]) + flow.bytes
+            finding.first_seen = min(finding.first_seen, flow.first_seen)
+            finding.last_seen = max(finding.last_seen, flow.last_seen)
+    return list(groups.values())
+
+
+def _dns_tunnel(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
+    records: Dict[str, dict] = {}
+    for packet in packets:
+        if packet.proto not in ("udp", "tcp") or 53 not in (packet.sport, packet.dport):
+            continue
+        payload = packet.payload
+        if packet.proto == "tcp":
+            if len(payload) < 2:
+                continue
+            length = struct.unpack("!H", payload[:2])[0]
+            payload = payload[2:2 + length]
+        message = dns.parse_message(payload)
+        if message is None:
+            continue
+        base = dns.base_domain(message.qname)
+        if not base:
+            continue
+        record = records.get(base)
+        if record is None:
+            record = records[base] = {
+                "queries": 0, "labels": set(), "qtypes": set(), "sources": set(),
+                "response_bytes": 0, "max_answer": 0,
+                "first": packet.ts, "last": packet.ts,
+            }
+        record["first"] = min(record["first"], packet.ts)
+        record["last"] = max(record["last"], packet.ts)
+        if message.is_response:
+            record["response_bytes"] += message.answer_bytes
+            record["max_answer"] = max(record["max_answer"], message.answer_bytes)
+        else:
+            record["queries"] += 1
+            record["labels"].add(dns.subdomain(message.qname))
+            record["qtypes"].add(message.qtype)
+            record["sources"].add(packet.src)
+
+    findings = []
+    for base, record in records.items():
+        labels = [label for label in record["labels"] if label]
+        if record["queries"] < 3 or not labels:
+            continue
+        longest = max(len(label) for label in labels)
+        candidates = [dns.shannon_entropy(label) for label in labels if len(label) >= 20]
+        entropy = max(candidates) if candidates else 0.0
+        unique = len(labels)
+        score = 0
+        reasons = []
+        if longest >= settings.dns_label_len:
+            score += 25
+            reasons.append("long labels")
+        if entropy >= settings.dns_entropy:
+            score += 25
+            reasons.append("high entropy labels")
+        if unique >= settings.dns_unique_subdomains:
+            score += 30
+            reasons.append("many unique subdomains")
+        if record["qtypes"] & {dns.TXT, dns.NULL, dns.ANY}:
+            score += 10
+            reasons.append("TXT/NULL queries")
+        if record["response_bytes"] >= 4096 or record["max_answer"] >= 512:
+            score += 15
+            reasons.append("large answers")
+        strong = unique >= settings.dns_unique_subdomains and bool(
+            {"long labels", "high entropy labels"} & set(reasons)
+        )
+        if score < 55 or not strong:
+            continue
+        sources = sorted(record["sources"])
+        findings.append(Finding(
+            detector="dns-tunnel",
+            title="DNS traffic that looks like a tunnel",
+            score=min(100, score),
+            src=sources[0] if len(sources) == 1 else "%d hosts" % len(sources),
+            dst=base,
+            dport=53,
+            proto="udp",
+            evidence={
+                "base_domain": base,
+                "queries": record["queries"],
+                "unique_subdomains": unique,
+                "longest_label": longest,
+                "max_entropy": round(entropy, 2),
+                "reasons": reasons,
+            },
+            tags=["T1071.004", "T1048.003"],
+            first_seen=record["first"],
+            last_seen=record["last"],
+        ))
+    return findings
+
+
+def _dns_unusual_port(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
+    groups: Dict[tuple, List[Packet]] = {}
+    names: Dict[tuple, str] = {}
+    for packet in packets:
+        if packet.proto not in ("udp", "tcp") or packet.dport == 53 or packet.sport == 53:
+            continue
+        payload = packet.payload
+        if packet.proto == "tcp":
+            if len(payload) < 2:
+                continue
+            length = struct.unpack("!H", payload[:2])[0]
+            payload = payload[2:2 + length]
+        message = dns.parse_message(payload)
+        if message is None or message.is_response:
+            continue
+        key = (packet.src, packet.dst, packet.dport)
+        groups.setdefault(key, []).append(packet)
+        names.setdefault(key, message.qname)
+    findings = []
+    for key, group in groups.items():
+        src, dst, port = key
+        findings.append(Finding(
+            detector="dns-unusual-port",
+            title="DNS message on a non-standard port",
+            score=70,
+            src=src,
+            dst=dst,
+            dport=port,
+            proto=group[0].proto,
+            evidence={"port": port, "queries": len(group), "qname": names[key]},
+            tags=["T1071.004", "T1571"],
+            first_seen=group[0].ts,
+            last_seen=group[-1].ts,
+        ))
+    return findings
+
+
+def _dns_nxdomain(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
+    counts: Dict[tuple, List[float]] = defaultdict(list)
+    for packet in packets:
+        if packet.proto not in ("udp", "tcp") or 53 not in (packet.sport, packet.dport):
+            continue
+        payload = packet.payload
+        if packet.proto == "tcp":
+            if len(payload) < 2:
+                continue
+            length = struct.unpack("!H", payload[:2])[0]
+            payload = payload[2:2 + length]
+        message = dns.parse_message(payload)
+        if message is None or not message.is_response or message.rcode != 3:
+            continue
+        counts[(packet.src, packet.dst)].append(packet.ts)
+    findings = []
+    for (server, client), times in counts.items():
+        if len(times) < settings.nxdomain_min:
+            continue
+        findings.append(Finding(
+            detector="dns-nxdomain",
+            title="Burst of NXDOMAIN answers",
+            score=70 if len(times) < 50 else 80,
+            src=client,
+            dst=server,
+            dport=53,
+            proto="udp",
+            evidence={"nxdomain": len(times)},
+            tags=["T1008", "T1568"],
+            first_seen=min(times),
+            last_seen=max(times),
+        ))
+    return findings
+
+
+def _scan(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
+    attempts: Dict[str, set] = defaultdict(set)
+    answered = set()
+    for packet in packets:
+        if packet.proto != "tcp":
+            continue
+        if packet.tcp_flags & TH_SYN and not packet.tcp_flags & TH_ACK:
+            attempts[packet.src].add((packet.dst, packet.dport))
+        elif packet.tcp_flags & TH_SYN and packet.tcp_flags & TH_ACK:
+            answered.add((packet.dst, packet.src, packet.sport))
+
+    findings = []
+    for src, peers in attempts.items():
+        hosts = {dst for dst, _port in peers}
+        ports = {port for _dst, port in peers}
+        completed = sum(1 for dst, port in peers if (src, dst, port) in answered)
+        vertical = len(ports) >= settings.scan_ports and (len(peers) - completed) >= settings.scan_ports
+        horizontal = len(hosts) >= settings.scan_hosts
+        if not (vertical or horizontal):
+            continue
+        score = 70 if vertical else 55
+        if horizontal:
+            score = max(score, 75 if len(hosts) >= 2 * settings.scan_hosts else 65)
+        kind = "vertical+horizontal" if vertical and horizontal else "vertical" if vertical else "horizontal"
+        times = [p.ts for p in packets if p.src == src]
+        findings.append(Finding(
+            detector="scan",
+            title="Host contacted many ports or hosts with SYN only",
+            score=min(95, score),
+            src=src,
+            dst=next(iter(hosts)) if len(hosts) == 1 else "%d hosts" % len(hosts),
+            proto="tcp",
+            evidence={
+                "kind": kind,
+                "syn": len(peers),
+                "answered": completed,
+                "distinct_ports": len(ports),
+                "distinct_hosts": len(hosts),
+            },
+            tags=["T1046"],
+            first_seen=min(times, default=0.0),
+            last_seen=max(times, default=0.0),
+        ))
+    return findings
+
+
+def _arp_spoof(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
+    claims: Dict[str, set] = defaultdict(set)
+    counts: Dict[str, int] = defaultdict(int)
+    first: Dict[str, float] = {}
+    last: Dict[str, float] = {}
+    for packet in packets:
+        if packet.proto != "arp" or not packet.arp_sender_ip:
+            continue
+        claims[packet.arp_sender_ip].add(packet.arp_sender_mac)
+        counts[packet.arp_sender_ip] += 1
+        first.setdefault(packet.arp_sender_ip, packet.ts)
+        last[packet.arp_sender_ip] = packet.ts
+    findings = []
+    for address, macs in claims.items():
+        if len(macs) < 2:
+            continue
+        findings.append(Finding(
+            detector="arp-spoof",
+            title="One IP address announced by several MAC addresses",
+            score=85,
+            src=address,
+            dst=address,
+            proto="arp",
+            evidence={"macs": sorted(macs), "claims": counts[address]},
+            tags=["T1557.002"],
+            first_seen=first[address],
+            last_seen=last[address],
+        ))
+    return findings
+
+
+def _arp_flood(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
+    per_mac: Dict[str, List[float]] = defaultdict(list)
+    gratuitous = 0
+    for packet in packets:
+        if packet.proto != "arp":
+            continue
+        per_mac[packet.arp_sender_mac].append(packet.ts)
+        if packet.arp_op == 2 and packet.arp_sender_ip == packet.arp_target_ip:
+            gratuitous += 1
+    total = sum(len(times) for times in per_mac.values())
+    if total < settings.arp_flood_packets or not per_mac:
+        return []
+    mac, times = max(per_mac.items(), key=lambda item: len(item[1]))
+    if len(times) < total * 0.5:
+        return []
+    score = 60 if gratuitous < settings.arp_flood_packets else 70
+    return [Finding(
+        detector="arp-flood",
+        title="Many ARP packets from one MAC address",
+        score=score,
+        src=mac,
+        dst="broadcast",
+        proto="arp",
+        evidence={"arp": len(times), "total_arp": total, "gratuitous": gratuitous},
+        tags=["T1557.002"],
+        first_seen=min(times),
+        last_seen=max(times),
+    )]
+
+
+def _cleartext_credentials(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    findings = []
+    for flow in flows.values():
+        if flow.proto != "tcp" or not flow.samples:
+            continue
+        for kind, pattern in CRED_PATTERNS:
+            if kind == "FTP login" and 21 not in (flow.sport, flow.dport):
+                continue
+            if kind == "HTTP password field":
+                http_like = flow.dport in HTTP_PORTS or any(b"HTTP/" in sample for sample in flow.samples)
+                if not http_like:
+                    continue
+            if not any(pattern.search(sample) for sample in flow.samples):
+                continue
+            score = 70 if kind == "HTTP Basic auth" else 65 if kind == "HTTP password field" else 60
+            findings.append(Finding(
+                detector="cleartext-credentials",
+                title="Login or password sent in cleartext",
+                score=score,
+                src=flow.src,
+                dst=flow.dst,
+                sport=flow.sport,
+                dport=flow.dport,
+                proto=flow.proto,
+                evidence={"kind": kind, "bytes": flow.bytes, "value": "<redacted>"},
+                tags=["T1040", "T1552.001"],
+                first_seen=flow.first_seen,
+                last_seen=flow.last_seen,
+            ))
+            break
+    return findings
+
+
+def _cleartext_protocols(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    findings = []
+    for flow in flows.values():
+        if flow.proto != "tcp" or not flow.samples:
+            continue
+        port = flow.dport if flow.dport in CLEARTEXT_PORTS else flow.sport
+        if port not in CLEARTEXT_PORTS:
+            continue
+        name, score = CLEARTEXT_PORTS[port]
+        findings.append(Finding(
+            detector="cleartext-protocol",
+            title="%s session in cleartext" % name,
+            score=score,
+            src=flow.src,
+            dst=flow.dst,
+            sport=flow.sport,
+            dport=flow.dport,
+            proto=flow.proto,
+            evidence={"protocol": name, "bytes": flow.bytes},
+            tags=["T1040"],
+            first_seen=flow.first_seen,
+            last_seen=flow.last_seen,
+        ))
+    return findings
+
+
+def _suspicious_ports(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    findings = []
+    for flow in flows.values():
+        if flow.proto not in ("tcp", "udp") or flow.dport not in SUSPICIOUS_PORTS:
+            continue
+        if flow.bytes == 0:
+            continue
+        score = 70 if flow.samples else 60
+        findings.append(Finding(
+            detector="suspicious-port",
+            title="Traffic to a port seen in backdoors and bots",
+            score=score,
+            src=flow.src,
+            dst=flow.dst,
+            sport=flow.sport,
+            dport=flow.dport,
+            proto=flow.proto,
+            evidence={"port": flow.dport, "use": SUSPICIOUS_PORTS[flow.dport],
+                      "bytes": flow.bytes},
+            tags=["T1571"],
+            first_seen=flow.first_seen,
+            last_seen=flow.last_seen,
+        ))
+    return findings
+
+
+def _tcp_anomalies(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
+    groups: Dict[tuple, Tuple[int, str, List[float]]] = {}
+    for packet in packets:
+        if packet.proto != "tcp":
+            continue
+        flags = packet.tcp_flags
+        if flags == 0:
+            score, kind = 80, "NULL scan (no TCP flags)"
+        elif flags & 0x29 == 0x29:
+            score, kind = 80, "XMAS scan (FIN+PSH+URG)"
+        elif flags & TH_SYN and flags & TH_FIN:
+            score, kind = 75, "SYN and FIN together"
+        else:
+            continue
+        key = (packet.src, packet.dst)
+        current = groups.get(key)
+        if current is None:
+            groups[key] = (score, kind, [packet.ts])
+        else:
+            groups[key] = (max(score, current[0]), kind, current[2] + [packet.ts])
+    return [
+        Finding(
+            detector="tcp-anomaly",
+            title=kind,
+            score=score,
+            src=src,
+            dst=dst,
+            proto="tcp",
+            evidence={"packets": len(times)},
+            tags=["T1046"],
+            first_seen=min(times),
+            last_seen=max(times),
+        )
+        for (src, dst), (score, kind, times) in groups.items()
+    ]
+
+
+def _http_anomalies(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    findings = []
+    for flow in flows.values():
+        if flow.proto != "tcp" or not flow.samples:
+            continue
+        request = None
+        for sample in flow.samples:
+            match = REQUEST_LINE.match(sample)
+            if match:
+                request = sample
+                break
+        if request is None:
+            continue
+        headers = request[:2048]
+        title, score = None, 0
+        if EXECUTABLE_PATH.search(request.split(b"\r\n", 1)[0]):
+            title, score = "Executable download over HTTP", 60
+        if SCRIPTED_UA.search(headers):
+            if score < 55:
+                title, score = "HTTP request from a scripted client", 55
+        if title is None:
+            continue
+        host = HOST_HEADER.search(headers)
+        if host:
+            value = host.group(1).strip().decode("latin-1")
+            try:
+                ipaddress.ip_address(value.split(":")[0])
+            except ValueError:
+                pass
+            else:
+                score = min(95, score + 10)
+                title += " to a bare IP"
+        findings.append(Finding(
+            detector="http-anomaly",
+            title=title,
+            score=score,
+            src=flow.src,
+            dst=flow.dst,
+            sport=flow.sport,
+            dport=flow.dport,
+            proto=flow.proto,
+            evidence={"request": request.split(b"\r\n", 1)[0][:80].decode("latin-1"),
+                      "bytes": flow.bytes},
+            tags=["T1071.001", "T1105"],
+            first_seen=flow.first_seen,
+            last_seen=flow.last_seen,
+        ))
+    return findings
+
+
+def _tls_anomalies(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    findings = []
+    for flow in flows.values():
+        if flow.proto != "tcp" or not flow.samples:
+            continue
+        sample = flow.samples[0]
+        sni = tls_sni(sample)
+        if sni is None:
+            continue
+        title, score = None, 0
+        if not sni:
+            title, score = "TLS ClientHello without SNI", 55
+        else:
+            try:
+                ipaddress.ip_address(sni)
+                title, score = "TLS server name is a bare IP address", 65
+            except ValueError:
+                if "." not in sni and dns.shannon_entropy(sni) >= 3.6:
+                    title, score = "TLS server name looks random", 55
+        if title is None:
+            continue
+        findings.append(Finding(
+            detector="tls-anomaly",
+            title=title,
+            score=score,
+            src=flow.src,
+            dst=flow.dst,
+            sport=flow.sport,
+            dport=flow.dport,
+            proto=flow.proto,
+            evidence={"sni": sni or "<none>", "bytes": flow.bytes},
+            tags=["T1071.001"],
+            first_seen=flow.first_seen,
+            last_seen=flow.last_seen,
+        ))
+    return findings
+
+
+def _beacon(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
+    times: Dict[tuple, List[float]] = defaultdict(list)
+    for packet in packets:
+        if packet.proto != "tcp":
+            continue
+        if packet.tcp_flags & TH_SYN and not packet.tcp_flags & TH_ACK:
+            times[(packet.src, packet.dst, packet.dport)].append(packet.ts)
+    findings = []
+    for (src, dst, dport), stamps in times.items():
+        if len(stamps) < settings.beacon_min_events:
+            continue
+        ordered = sorted(stamps)
+        gaps = [b - a for a, b in zip(ordered, ordered[1:]) if b > a]
+        if len(gaps) < 3:
+            continue
+        mean = statistics.mean(gaps)
+        if mean < settings.beacon_min_interval:
+            continue
+        deviation = statistics.pstdev(gaps)
+        cv = deviation / mean if mean else 0.0
+        if cv > settings.beacon_cv:
+            continue
+        findings.append(Finding(
+            detector="beacon",
+            title="Regular connections to one destination",
+            score=65 if cv <= 0.1 else 55,
+            src=src,
+            dst=dst,
+            dport=dport,
+            proto="tcp",
+            evidence={"connections": len(stamps), "mean_interval": round(mean, 1),
+                      "cv": round(cv, 2)},
+            tags=["T1071", "T1573"],
+            first_seen=ordered[0],
+            last_seen=ordered[-1],
+        ))
+    return findings
+
+
+def _volume_outlier(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    sizes = [flow.bytes for flow in flows.values() if flow.bytes > 0]
+    if not sizes:
+        return []
+    median = statistics.median(sizes)
+    findings = []
+    for flow in flows.values():
+        if flow.bytes < settings.large_flow_bytes:
+            continue
+        ratio = flow.bytes / median if median else 0.0
+        if ratio < settings.volume_ratio:
+            continue
+        score = 70 if flow.bytes >= 5 * settings.large_flow_bytes else 60
+        if ratio >= 20:
+            score = min(95, score + 10)
+        reverse = flows.get((flow.dst, flow.src, flow.dport, flow.sport, flow.proto))
+        reverse_bytes = reverse.bytes if reverse else 0
+        if reverse_bytes and is_internal(flow.src) and not is_internal(flow.dst):
+            if flow.bytes >= 5 * reverse_bytes:
+                score = min(95, score + 10)
+        findings.append(Finding(
+            detector="volume-outlier",
+            title="Large outbound transfer",
+            score=score,
+            src=flow.src,
+            dst=flow.dst,
+            sport=flow.sport,
+            dport=flow.dport,
+            proto=flow.proto,
+            evidence={
+                "bytes": flow.bytes,
+                "packets": flow.packets,
+                "median_flow_bytes": int(median),
+                "ratio": round(ratio, 1),
+            },
+            tags=["T1048"],
+            first_seen=flow.first_seen,
+            last_seen=flow.last_seen,
+        ))
+    return findings
+
+
+def _icmp_tunnel(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
+    groups: Dict[Tuple[str, str], List[Packet]] = defaultdict(list)
+    for packet in packets:
+        if packet.proto in ("icmp", "icmpv6") and len(packet.payload) >= settings.icmp_payload:
+            groups[(packet.src, packet.dst)].append(packet)
+    findings = []
+    for (src, dst), group in groups.items():
+        if len(group) < settings.icmp_packets:
+            continue
+        average = int(statistics.mean(len(packet.payload) for packet in group))
+        findings.append(Finding(
+            detector="icmp-tunnel",
+            title="Many large ICMP packets to one destination",
+            score=min(90, 60 + len(group) // 10),
+            src=src,
+            dst=dst,
+            proto="icmp",
+            evidence={"packets": len(group), "avg_payload": average},
+            tags=["T1095", "T1048"],
+            first_seen=group[0].ts,
+            last_seen=group[-1].ts,
+        ))
+    return findings

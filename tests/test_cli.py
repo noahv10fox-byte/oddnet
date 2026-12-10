@@ -1,0 +1,47 @@
+import json
+
+from oddnet.cli import main
+from oddnet.samples import clean_capture, demo_capture, pcap_bytes
+
+
+def test_analyze_demo_writes_json_and_exits_one(tmp_path):
+    capture = tmp_path / "demo.pcap"
+    capture.write_bytes(demo_capture())
+    report = tmp_path / "report.json"
+    code = main(["analyze", str(capture), "--json", str(report), "--quiet"])
+    assert code == 1
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["capture"]["packets"] > 0
+    assert data["tool"]["name"] == "oddnet"
+    assert any(finding["detector"] == "arp-spoof" for finding in data["findings"])
+
+
+def test_clean_capture_exits_zero(tmp_path):
+    capture = tmp_path / "clean.pcap"
+    capture.write_bytes(clean_capture())
+    assert main(["analyze", str(capture), "--quiet"]) == 0
+
+
+def test_empty_capture_exits_three(tmp_path):
+    capture = tmp_path / "empty.pcap"
+    capture.write_bytes(pcap_bytes([]))
+    assert main(["analyze", str(capture), "--quiet"]) == 3
+
+
+def test_allow_skips_findings(tmp_path):
+    capture = tmp_path / "demo.pcap"
+    capture.write_bytes(demo_capture())
+    report = tmp_path / "report.json"
+    main(["analyze", str(capture), "--json", str(report), "--allow", "10.0.0.66", "--quiet"])
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert all(finding["src"] != "10.0.0.66" for finding in data["findings"])
+
+
+def test_selftest_passes():
+    assert main(["selftest"]) == 0
+
+
+def test_demo_writes_file(tmp_path):
+    target = tmp_path / "sample.pcap"
+    assert main(["demo", "--out", str(target)]) == 0
+    assert target.stat().st_size > 0
