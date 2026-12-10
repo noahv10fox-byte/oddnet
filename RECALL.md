@@ -29,16 +29,18 @@ chunk of that capture, and its ephemeral ports often differ from the Argus
 flows. The evaluation therefore first matches on the 5-tuple and, when the
 5-tuple set is empty, falls back to the host pair.
 
-### Can the 5-tuple be matched at all?
+### Match strategies and how they compare
 
 `bench/diagnose_match.py` reads the same readers used by `oddnet eval` and
 compares the labeled flows of `ctu23` with the flows the pcap reader builds.
-For each botnet flow it tests four strategies:
+For each botnet flow it tests four matching strategies:
 
-- a) strict 5-tuple: proto, src ip, src port, dst ip, dst port
-- b) host pair only: proto, src ip, dst ip (ports ignored)
-- c) dst ip + dst port inside a 60s window of the labeled start time
-- d) src ip + dst port, protocol ignored
+| Strategy | What it compares | Cost | When it wins |
+| --- | --- | --- | --- |
+| a) strict 5-tuple | proto, src ip, src port, dst ip, dst port | low constant per flow | true by construction when label and pcap share the exact 5-tuple |
+| b) host pair only | proto, src ip, dst ip (ports ignored) | low | when the capture shows the same pair of hosts regardless of ports |
+| c) dst ip+port, 60s window | dst ip + dst port, within 60s of the labeled start | medium (needs time window scan) | beacon / periodic C2 where the destination side repeats |
+| d) src ip+dst port (no proto) | src ip + dst port, protocol ignored | low | same client reaching same server port across protocols |
 
 Run:
 
@@ -47,7 +49,8 @@ PYTHONPATH=src python bench/diagnose_match.py
 ```
 
 Observed over the full label set of `ctu23.netflow` (974 botnet rows) against
-the pcap reader output (27,499 packets, 1,896 flows):
+the pcap reader output (27,499 packets, 1,896 flows), all four strategies give
+0 matches:
 
 | Strategy | Matches |
 | --- | --- |
@@ -82,6 +85,30 @@ same dst ip + dst port within a time window of the labeled start). That rule was
 not added here, because the packaged CTU chunk does not contain the labeled
 flows and inventing a match just to get a number would fake the result.
 
+### Default strategy and decision
+
+Per default, `oddnet` uses the strict 5-tuple (strategy a) for recall, and only
+reports labeled botnet flows whose 5-tuple is present in the pcap. Flows that
+cannot be matched are separated as `unverifiable_groups` and are excluded from
+the recall denominator.
+
+Decision for the packaged CTU corpus: we do not fake a recall number. The
+measured numbers are:
+
+- beacon: tp=122, fp=0, fn=3078, recall 0 %, c2rec 4 %, precision 100 %
+- `labeled_verifiable = 0`
+- `unverifiable_groups = 3,200`
+- `labeled_present = 3,200`
+
+With `labeled_verifiable = 0`, recall is not meaningful, so the honest statement
+is: the corpus CTU is not measurable with the current reader; the capture and the
+labels come from different sources. The four-strategy table above is the proof,
+and the command to repeat it is:
+
+```sh
+PYTHONPATH=src python bench/diagnose_match.py
+```
+
 ## Flow-level results (5-tuple matching)
 
 Starting with v0.2.0, recall is computed only over labeled flows whose 5-tuple
@@ -102,7 +129,7 @@ flows is not a usable number. The three counts that are available are:
 | --- | --- | --- | --- | --- | --- | --- |
 | `balanced` | 122 | 0 | 3,200 | not meaningful | 100 % (0 FP) | CTU chunk does not overlap labels |
 
-Numbers were produced on 2026-12-10 from commit `0718a79` with:
+Numbers were produced on 2026-12-10 from commit `c7e51c2` with:
 
 ```sh
 PYTHONPATH=src python -m oddnet eval --corpus /tmp/oddnet-corpus --profile balanced
