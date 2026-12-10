@@ -9,10 +9,22 @@ def _run(blob: bytes, **kwargs):
 
 
 EXPECTED = {
-    "port-mismatch", "dns-tunnel", "dns-unusual-port", "dns-nxdomain",
-    "scan", "arp-spoof", "arp-flood", "cleartext-credentials",
-    "cleartext-protocol", "suspicious-port", "tcp-anomaly", "http-anomaly",
-    "tls-anomaly", "beacon", "volume-outlier", "icmp-tunnel",
+    "port-mismatch",
+    "dns-tunnel",
+    "dns-unusual-port",
+    "dns-nxdomain",
+    "scan",
+    "arp-spoof",
+    "arp-flood",
+    "cleartext-credentials",
+    "cleartext-protocol",
+    "suspicious-port",
+    "tcp-anomaly",
+    "http-anomaly",
+    "tls-anomaly",
+    "beacon",
+    "volume-outlier",
+    "icmp-tunnel",
 }
 
 

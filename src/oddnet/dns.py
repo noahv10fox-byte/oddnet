@@ -6,11 +6,22 @@ import math
 import re
 import struct
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 MULTI_LABEL_SUFFIXES = {
-    "co.uk", "org.uk", "ac.uk", "com.au", "net.au", "co.jp", "com.br",
-    "com.mx", "co.za", "com.cn", "co.nz", "com.tr", "com.ar",
+    "co.uk",
+    "org.uk",
+    "ac.uk",
+    "com.au",
+    "net.au",
+    "co.jp",
+    "com.br",
+    "com.mx",
+    "co.za",
+    "com.cn",
+    "co.nz",
+    "com.tr",
+    "com.ar",
 }
 
 TXT = 16
@@ -19,9 +30,51 @@ ANY = 255
 
 # Question types seen in real traffic. Random binary rarely passes this list.
 KNOWN_QTYPES = {
-    1, 2, 5, 6, 12, 13, 15, 16, 17, 28, 33, 35, 36, 39, 41, 43, 44, 46, 47,
-    48, 50, 51, 52, 53, 55, 59, 60, 61, 62, 63, 64, 65, 99, 108, 249, 250,
-    251, 252, 253, 254, 255, 256, 257, 32768, 32769,
+    1,
+    2,
+    5,
+    6,
+    12,
+    13,
+    15,
+    16,
+    17,
+    28,
+    33,
+    35,
+    36,
+    39,
+    41,
+    43,
+    44,
+    46,
+    47,
+    48,
+    50,
+    51,
+    52,
+    53,
+    55,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    99,
+    108,
+    249,
+    250,
+    251,
+    252,
+    253,
+    254,
+    255,
+    256,
+    257,
+    32768,
+    32769,
 }
 NAME_CHARS = re.compile(r"^[a-z0-9_.-]+$")
 
@@ -48,7 +101,7 @@ def parse_message(payload: bytes) -> Optional[DnsMessage]:
     name, offset = read_name(payload, 12)
     if name is None or offset + 4 > len(payload):
         return None
-    qtype, qclass = struct.unpack("!HH", payload[offset:offset + 4])
+    qtype, qclass = struct.unpack("!HH", payload[offset : offset + 4])
     offset += 4
     if (flags >> 11) & 0x0F:
         return None
@@ -61,7 +114,7 @@ def parse_message(payload: bytes) -> Optional[DnsMessage]:
         _aname, offset = read_name(payload, offset)
         if offset is None or offset + 10 > len(payload):
             break
-        atype, _aclass, _ttl, rdlength = struct.unpack("!HHIH", payload[offset:offset + 10])
+        atype, _aclass, _ttl, rdlength = struct.unpack("!HHIH", payload[offset : offset + 10])
         offset += 10 + rdlength
         if offset > len(payload):
             break
@@ -102,7 +155,7 @@ def read_name(data: bytes, offset: int, depth: int = 0) -> Tuple[Optional[str], 
             depth += 1
             continue
         offset += 1
-        label = data[offset:offset + length]
+        label = data[offset : offset + length]
         if len(label) < length:
             return None, offset
         labels.append(label.decode("latin-1"))
@@ -129,7 +182,7 @@ def subdomain(name: str) -> str:
 def shannon_entropy(text: str) -> float:
     if not text:
         return 0.0
-    counts = {}
+    counts: Dict[str, int] = {}
     for char in text:
         counts[char] = counts.get(char, 0) + 1
     total = len(text)

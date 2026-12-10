@@ -1,0 +1,43 @@
+{
+  "source": "Wireshark sample captures",
+  "base_url": "https://wiki.wireshark.org/uploads/__moin_import__/attachments/SampleCaptures/",
+  "note": "Public captures. The files are not committed; run bench/run.py to download them.",
+  "captures": [
+    {
+      "name": "dns.cap",
+      "sha256": "041eeb6f98bb398f1ee8b09651b5b5a84f6a62639f95bf226f9e7b77355d9f28"
+    },
+    {
+      "name": "http_gzip.cap",
+      "sha256": "79e0ae3b23c0de4289b4cb73901091ac0b744dc417532a84dcd3fb882eaec12e"
+    },
+    {
+      "name": "http_redirects.pcapng",
+      "sha256": "ff432a6b71d06cd20720f7763e584014edd0a43c3b55981c682d1b7640207abc"
+    },
+    {
+      "name": "http2-16-ssl.pcapng",
+      "sha256": "3a53d7b87e80bc3a00e9851274f7661a5c51fceffd046cdeda2642d28797e084"
+    },
+    {
+      "name": "dhcp.pcap",
+      "sha256": "2471b5420bdac826eecf8f61a2bbb4a3eb20dbfab7c02ff2be502f349f368214"
+    },
+    {
+      "name": "arp-storm.pcap",
+      "sha256": "dc101ea9bfda59f56b54bfb949195c3f169032c045b47f98e6952a86933c1b8d"
+    },
+    {
+      "name": "dns-remoteshell.pcap",
+      "sha256": "8c89c0d2d5b91695a03d05a451897f583a99d2379afac0822af0d8f390163d95"
+    },
+    {
+      "name": "dns_port.pcap",
+      "sha256": "badf9490a5bfdb632131bb393ad808776859a0c31a5056287de95d577dd1c11d"
+    },
+    {
+      "name": "fix-ssl.pcap",
+      "sha256": "a0f94ed6ddaa2ffa510a99a141e2c282e9a935f360b4a1b91efbea24a8872453"
+    }
+  ]
+}

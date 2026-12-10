@@ -1,0 +1,38 @@
+{
+  "dns.cap": {
+    "detectors": [],
+    "notes": "Normal DNS queries for google.com, netbsd.org and reverse lookups."
+  },
+  "http_gzip.cap": {
+    "detectors": [],
+    "notes": "Plain HTTP with gzip content. No anomaly expected."
+  },
+  "http_redirects.pcapng": {
+    "detectors": [],
+    "notes": "Loopback HTTP redirects. A bare-IP Host header alone must not score."
+  },
+  "http2-16-ssl.pcapng": {
+    "detectors": [],
+    "notes": "TLS with HTTP/2. A random payload must not parse as DNS."
+  },
+  "dhcp.pcap": {
+    "detectors": [],
+    "notes": "DHCP handshake. No anomaly expected."
+  },
+  "arp-storm.pcap": {
+    "detectors": ["arp-flood"],
+    "notes": "622 ARP packets from one router MAC."
+  },
+  "dns-remoteshell.pcap": {
+    "detectors": ["cleartext-protocol"],
+    "notes": "Telnet session. The DNS queries are short and normal, so dns-tunnel stays quiet."
+  },
+  "dns_port.pcap": {
+    "detectors": ["dns-unusual-port"],
+    "notes": "A DNS query and answer on UDP 65333."
+  },
+  "fix-ssl.pcap": {
+    "detectors": ["tls-anomaly"],
+    "notes": "A TLS ClientHello without SNI on port 11001."
+  }
+}

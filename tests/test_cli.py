@@ -41,6 +41,14 @@ def test_selftest_passes():
     assert main(["selftest"]) == 0
 
 
+def test_max_packets_stops_with_warning(tmp_path, capsys):
+    capture = tmp_path / "demo.pcap"
+    capture.write_bytes(demo_capture())
+    code = main(["analyze", str(capture), "--max-packets", "5", "--fail-on", "none", "--quiet"])
+    assert code == 0
+    assert "stopped after 5 packets" in capsys.readouterr().err
+
+
 def test_demo_writes_file(tmp_path):
     target = tmp_path / "sample.pcap"
     assert main(["demo", "--out", str(target)]) == 0

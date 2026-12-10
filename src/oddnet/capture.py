@@ -1,7 +1,8 @@
 """Read pcap and pcapng files with the standard library only.
 
 The reader is passive: it opens a file, parses frames and yields packets.
-It opens no sockets and sends nothing.
+It opens no sockets and sends nothing. IPv4 and IPv6 fragments are held until
+they are complete, then decoded as one packet.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import io
 import socket
 import struct
 from dataclasses import dataclass
-from typing import BinaryIO, Iterator, Optional
+from typing import IO, Any, Dict, Iterator, Optional, Tuple, Union
 
 TH_FIN = 0x01
 TH_SYN = 0x02
@@ -28,6 +29,8 @@ PCAP_MAGICS = {
 
 MAX_PACKET = 262144
 MAX_BLOCK = 256 * 1024 * 1024
+MAX_FRAGMENT_PENDING = 128
+MAX_FRAGMENT_SIZE = 65535
 
 
 class CaptureError(Exception):
@@ -45,6 +48,7 @@ class Packet:
     size: int = 0
     payload: bytes = b""
     tcp_flags: int = 0
+    tcp_seq: int = 0
     src_mac: str = ""
     dst_mac: str = ""
     vlan: Optional[int] = None
@@ -52,6 +56,22 @@ class Packet:
     arp_sender_mac: str = ""
     arp_target_ip: str = ""
     arp_op: int = 0
+
+
+@dataclass
+class _Fragment:
+    ts: float
+    src: str
+    dst: str
+    ident: int
+    proto: int
+    offset: int
+    more: bool
+    payload: bytes
+    size: int
+    src_mac: str
+    dst_mac: str
+    vlan: Optional[int]
 
 
 def read_packets(path: str) -> Iterator[Packet]:
@@ -72,12 +92,13 @@ def packets_from_bytes(blob: bytes) -> list:
     return list(_read_stream(io.BytesIO(blob)))
 
 
-def _read_stream(stream: BinaryIO) -> Iterator[Packet]:
+def _read_stream(stream: Any) -> Iterator[Packet]:
     head = stream.read(4)
     if len(head) < 4:
         raise CaptureError("empty capture")
+    fragments: Dict[Tuple[str, str, int, int], dict] = {}
     if head == b"\x0a\x0d\x0d\x0a":
-        yield from _iter_pcapng(stream)
+        yield from _iter_pcapng(stream, fragments)
         return
     if head not in PCAP_MAGICS:
         raise CaptureError("not a pcap or pcapng file (bad magic)")
@@ -96,12 +117,13 @@ def _read_stream(stream: BinaryIO) -> Iterator[Packet]:
         data = stream.read(caplen)
         if len(data) < caplen:
             break
-        packet = _decode(ts_sec + ts_frac / scale, network, data)
+        item = _decode(ts_sec + ts_frac / scale, network, data)
+        packet = _resolve_fragment(item, fragments)
         if packet is not None:
             yield packet
 
 
-def _iter_pcapng(stream: BinaryIO) -> Iterator[Packet]:
+def _iter_pcapng(stream: IO[bytes], fragments: Dict[Tuple[str, str, int, int], dict]) -> Iterator[Packet]:
     raw_len = _read_exact(stream, 4)
     bom = _read_exact(stream, 4)
     if bom == b"\x4d\x3c\x2b\x1a":
@@ -135,19 +157,21 @@ def _iter_pcapng(stream: BinaryIO) -> Iterator[Packet]:
             if iface >= len(interfaces):
                 continue
             linktype, tsresol = interfaces[iface]
-            data = body[20:20 + caplen]
+            data = body[20 : 20 + caplen]
             ts = _pcapng_time(ts_high, ts_low, tsresol)
-            packet = _decode(ts, linktype, data)
+            item = _decode(ts, linktype, data)
+            packet = _resolve_fragment(item, fragments)
             if packet is not None:
                 yield packet
         elif block_type == 3 and body:
-            linktype, tsresol = interfaces[0] if interfaces else (1, 6)
-            packet = _decode(0.0, linktype, body[4:])
+            linktype, _tsresol_value = interfaces[0] if interfaces else (1, 6)
+            item = _decode(0.0, linktype, body[4:])
+            packet = _resolve_fragment(item, fragments)
             if packet is not None:
                 yield packet
 
 
-def _read_exact(stream: BinaryIO, count: int) -> bytes:
+def _read_exact(stream: IO[bytes], count: int) -> bytes:
     data = stream.read(count)
     if len(data) < count:
         raise CaptureError("truncated capture")
@@ -157,7 +181,7 @@ def _read_exact(stream: BinaryIO, count: int) -> bytes:
 def _tsresol(options: bytes, endian: str) -> int:
     offset = 0
     while offset + 4 <= len(options):
-        code, length = struct.unpack(endian + "HH", options[offset:offset + 4])
+        code, length = struct.unpack(endian + "HH", options[offset : offset + 4])
         offset += 4
         if code == 0:
             break
@@ -170,15 +194,87 @@ def _tsresol(options: bytes, endian: str) -> int:
 def _pcapng_time(high: int, low: int, tsresol: int) -> float:
     ticks = (high << 32) | low
     if tsresol < 128:
-        return ticks / float(10 ** tsresol)
+        return ticks / float(10**tsresol)
     return ticks / float(2 ** (tsresol & 0x7F))
 
 
-def _decode(ts: float, linktype: int, data: bytes) -> Optional[Packet]:
+def _resolve_fragment(
+    item: Optional[Union[Packet, _Fragment]],
+    pending: Dict[Tuple[str, str, int, int], dict],
+) -> Optional[Packet]:
+    if item is None or isinstance(item, Packet):
+        return item
+    complete = _collect_fragment(item, pending)
+    if complete is None:
+        return None
+    return _decode_l4(
+        complete.ts,
+        complete.src,
+        complete.dst,
+        complete.proto,
+        complete.payload,
+        complete.size,
+        complete.src_mac,
+        complete.dst_mac,
+        complete.vlan,
+    )
+
+
+def _collect_fragment(
+    fragment: _Fragment,
+    pending: Dict[Tuple[str, str, int, int], dict],
+) -> Optional[_Fragment]:
+    key = (fragment.src, fragment.dst, fragment.ident, fragment.proto)
+    if len(pending) > MAX_FRAGMENT_PENDING:
+        pending.clear()
+    entry = pending.get(key)
+    if entry is None:
+        entry = pending[key] = {"parts": {}, "total": None, "meta": fragment, "bytes": 0}
+    entry["parts"][fragment.offset] = (fragment.more, fragment.payload)
+    entry["bytes"] += len(fragment.payload)
+    if entry["bytes"] > MAX_FRAGMENT_SIZE * 4:
+        pending.pop(key, None)
+        return None
+    if not fragment.more:
+        entry["total"] = fragment.offset + len(fragment.payload)
+    total = entry["total"]
+    if total is None or total > MAX_FRAGMENT_SIZE:
+        return None
+    covered = 0
+    for offset in sorted(entry["parts"]):
+        _more, payload = entry["parts"][offset]
+        if offset > covered:
+            return None
+        covered = max(covered, offset + len(payload))
+    if covered < total:
+        return None
+    data = bytearray(total)
+    for offset, (_more, payload) in entry["parts"].items():
+        data[offset : offset + len(payload)] = payload
+    meta = entry["meta"]
+    pending.pop(key, None)
+    return _Fragment(
+        ts=meta.ts,
+        src=meta.src,
+        dst=meta.dst,
+        ident=meta.ident,
+        proto=meta.proto,
+        offset=0,
+        more=False,
+        payload=bytes(data),
+        size=total,
+        src_mac=meta.src_mac,
+        dst_mac=meta.dst_mac,
+        vlan=meta.vlan,
+    )
+
+
+def _decode(ts: float, linktype: int, data: bytes) -> Optional[Union[Packet, _Fragment]]:
     if linktype == 1:
         return _decode_ethernet(ts, data)
     if linktype in (101, 228):
-        return _decode_l3(ts, data, 0, 0x0800 if data and data[0] >> 4 == 4 else 0x86DD, "", "", None)
+        ethertype = 0x0800 if data and data[0] >> 4 == 4 else 0x86DD
+        return _decode_l3(ts, data, 0, ethertype, "", "", None)
     if linktype == 113 and len(data) >= 16:
         return _decode_l3(ts, data, 16, struct.unpack("!H", data[14:16])[0], "", "", None)
     return None
@@ -188,7 +284,7 @@ def _mac(raw: bytes) -> str:
     return ":".join("%02x" % byte for byte in raw)
 
 
-def _decode_ethernet(ts: float, data: bytes) -> Optional[Packet]:
+def _decode_ethernet(ts: float, data: bytes) -> Optional[Union[Packet, _Fragment]]:
     if len(data) < 14:
         return None
     dst_mac = _mac(data[0:6])
@@ -199,13 +295,13 @@ def _decode_ethernet(ts: float, data: bytes) -> Optional[Packet]:
     while ethertype in (0x8100, 0x88A8, 0x9100):
         if len(data) < offset + 4:
             return None
-        tci, ethertype = struct.unpack("!HH", data[offset:offset + 4])
+        tci, ethertype = struct.unpack("!HH", data[offset : offset + 4])
         vlan = tci & 0x0FFF
         offset += 4
     return _decode_l3(ts, data, offset, ethertype, src_mac, dst_mac, vlan)
 
 
-def _decode_l3(ts, data, offset, ethertype, src_mac, dst_mac, vlan) -> Optional[Packet]:
+def _decode_l3(ts, data, offset, ethertype, src_mac, dst_mac, vlan) -> Optional[Union[Packet, _Fragment]]:
     body = data[offset:]
     if ethertype == 0x0806:
         return _decode_arp(ts, body, src_mac, dst_mac)
@@ -240,37 +336,65 @@ def _decode_arp(ts, data, src_mac, dst_mac) -> Optional[Packet]:
     )
 
 
-def _decode_ipv4(ts, data, src_mac, dst_mac, vlan) -> Optional[Packet]:
+def _decode_ipv4(ts, data, src_mac, dst_mac, vlan) -> Optional[Union[Packet, _Fragment]]:
     if len(data) < 20 or data[0] >> 4 != 4:
         return None
     ihl = (data[0] & 0x0F) * 4
     if ihl < 20 or len(data) < ihl:
         return None
     total = struct.unpack("!H", data[2:4])[0]
+    ident = struct.unpack("!H", data[4:6])[0]
     protocol = data[9]
-    fragment = struct.unpack("!H", data[6:8])[0] & 0x1FFF
+    flags_offset = struct.unpack("!H", data[6:8])[0]
+    fragment_offset = (flags_offset & 0x1FFF) * 8
+    more_fragments = bool(flags_offset & 0x2000)
     src = socket.inet_ntoa(data[12:16])
     dst = socket.inet_ntoa(data[16:20])
     body = data[ihl:total] if total >= ihl else data[ihl:]
-    if fragment:
-        return Packet(ts=ts, src=src, dst=dst, proto="frag", size=total,
-                      src_mac=src_mac, dst_mac=dst_mac, vlan=vlan)
+    if fragment_offset or more_fragments:
+        return _Fragment(
+            ts=ts,
+            src=src,
+            dst=dst,
+            ident=ident,
+            proto=protocol,
+            offset=fragment_offset,
+            more=more_fragments,
+            payload=body,
+            size=total,
+            src_mac=src_mac,
+            dst_mac=dst_mac,
+            vlan=vlan,
+        )
     return _decode_l4(ts, src, dst, protocol, body, total, src_mac, dst_mac, vlan)
 
 
-def _decode_ipv6(ts, data, src_mac, dst_mac, vlan) -> Optional[Packet]:
+def _decode_ipv6(ts, data, src_mac, dst_mac, vlan) -> Optional[Union[Packet, _Fragment]]:
     if len(data) < 40 or data[0] >> 4 != 6:
         return None
     length = struct.unpack("!H", data[4:6])[0]
     next_header = data[6]
     src = socket.inet_ntop(socket.AF_INET6, data[8:24])
     dst = socket.inet_ntop(socket.AF_INET6, data[24:40])
-    body = data[40:40 + length] if length else data[40:]
-    while next_header in (0, 43, 44, 60) and len(body) >= 8:
+    body = data[40 : 40 + length] if length else data[40:]
+    while next_header in (0, 43, 60, 44) and len(body) >= 8:
         if next_header == 44:
-            next_header, step = body[0], 8
-        else:
-            next_header, step = body[0], (body[1] + 1) * 8
+            frag_next, _reserved, offset_flags, ident = struct.unpack("!BBHI", body[:8])
+            return _Fragment(
+                ts=ts,
+                src=src,
+                dst=dst,
+                ident=ident,
+                proto=frag_next,
+                offset=(offset_flags >> 3) * 8,
+                more=bool(offset_flags & 1),
+                payload=body[8:],
+                size=40 + length - 8,
+                src_mac=src_mac,
+                dst_mac=dst_mac,
+                vlan=vlan,
+            )
+        next_header, step = body[0], (body[1] + 1) * 8
         body = body[step:]
     return _decode_l4(ts, src, dst, next_header, body, 40 + length, src_mac, dst_mac, vlan)
 
@@ -280,12 +404,13 @@ def _decode_l4(ts, src, dst, protocol, body, size, src_mac, dst_mac, vlan) -> Op
     if protocol == 6:
         if len(body) < 20:
             return Packet(proto="tcp", **base)
-        sport, dport, _seq, _ack, offset_flags = struct.unpack("!HHIIH", body[:14])
+        sport, dport, seq, _ack, offset_flags = struct.unpack("!HHIIH", body[:14])
         header_len = (offset_flags >> 12) * 4
         flags = offset_flags & 0x1FF
         payload = body[header_len:] if header_len >= 20 else b""
-        return Packet(proto="tcp", sport=sport, dport=dport, tcp_flags=flags,
-                      payload=payload, **base)
+        return Packet(
+            proto="tcp", sport=sport, dport=dport, tcp_flags=flags, tcp_seq=seq, payload=payload, **base
+        )
     if protocol == 17:
         if len(body) < 8:
             return Packet(proto="udp", **base)

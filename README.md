@@ -1,43 +1,22 @@
 # oddnet
 
+![oddnet output](docs/demo.png)
+
 **Find unusual traffic in packet captures.**
 
-`oddnet` reads a `.pcap` or `.pcapng` file, groups packets into flows, and
-ranks the things that look odd: logins in cleartext, DNS that looks like a
-tunnel, port scans, ARP conflicts, backdoor ports, beaconing, large uploads and
-more.
+`oddnet` reads a `.pcap` or `.pcapng` file, reassembles TCP streams and IP
+fragments, and ranks the things that look odd: logins in cleartext, DNS that
+looks like a tunnel, port scans, ARP conflicts, backdoor ports, beaconing,
+large uploads and more.
 
 It uses only the Python standard library. It opens no sockets and sends no
 packets. Every run is repeatable: the same file gives the same report.
-
-```text
-$ oddnet analyze examples/suspicious.pcap
-packets: 280  flows: 139  data: 1193.6 KB  window: 2023-11-14 22:13:20Z -> 2023-11-14 22:19:10Z
-findings: 16 (high 3, medium 13, low 0)
-
-SCORE  CONF    DETECTOR               FLOW                             EVIDENCE
------  ------  ---------------------  -------------------------------  --------------------------
-90     high    dns-tunnel             10.0.0.12 -> example.net:53      unique_subdomains=14
-85     high    arp-spoof              10.0.0.1 -> 10.0.0.1             macs=02:...:0a/02:...:0b
-80     high    tcp-anomaly            10.0.0.70 -> 10.0.0.7            packets=1
-70     medium  cleartext-credentials  10.0.0.11 -> 203.0.113.10:443    kind=HTTP Basic auth
-70     medium  scan                   10.0.0.66 -> 10.0.0.5            distinct_ports=30
-65     medium  beacon                 10.0.0.50 -> 198.51.100.50:443   mean_interval=30.0, cv=0.0
-```
-
-## Scope
-
-`oddnet` is a defensive, offline tool.
-
-- It reads files you point it at. It does not capture live traffic.
-- It does not modify packets or files other than the report you ask for.
-- Findings are hints for a human to check. They are not proof of an attack.
 
 ## What it detects
 
 | Detector | What it flags | Score |
 | --- | --- | --- |
-| `port-mismatch` | HTTP on 443, TLS on 80, SSH outside 22, HTTP on odd ports | 30-65 |
+| `port-mismatch` | HTTP on 443, TLS on 80, TLS on an odd port, SSH outside 22 | 30-65 |
 | `dns-tunnel` | Long or high-entropy labels, many subdomains, TXT/NULL queries, large answers | 55-100 |
 | `dns-unusual-port` | A DNS message on a port other than 53 | 70 |
 | `dns-nxdomain` | A burst of NXDOMAIN answers to one client (DGA-like) | 70-80 |
@@ -50,26 +29,45 @@ SCORE  CONF    DETECTOR               FLOW                             EVIDENCE
 | `tcp-anomaly` | NULL scan, XMAS scan, SYN+FIN packets | 75-80 |
 | `http-anomaly` | Executable download, scripted client, request to a bare IP | 45-70 |
 | `tls-anomaly` | ClientHello without SNI, SNI that is an IP address or random text | 55-65 |
-| `beacon` | Regular TCP connections to one destination (low jitter) | 55-65 |
-| `volume-outlier` | A flow far larger than the median, or a big one-way upload | 60-95 |
+| `beacon` | Regular TCP connections to one destination (low jitter) | 55-70 |
+| `volume-outlier` | A flow far larger than the host baseline or the median | 55-95 |
 | `icmp-tunnel` | Many large ICMP packets to one destination | 60-90 |
 
 Scores map to confidence: 75 or more is `high`, 55 or more is `medium`, the
 rest is `low`.
 
-## What it does not detect
+## What it does not see
 
 No tool detects everything. `oddnet` sees packet headers and cleartext
 payloads. It cannot see:
 
 - The contents of TLS, SSH or other encrypted sessions.
-- Files, memory or registry changes on a host.
+- Files, memory, processes or registry changes on a host.
 - Malware that uses a covert channel the detectors do not model.
-- Attacks that only appear over weeks of baseline traffic (there is no
-  learning phase; use logs with `beacon-hunter` for that).
+- Attacks that only appear over weeks of baseline traffic. The baseline is
+  per host and per capture; it does not learn on its own.
 
-A quiet report means "nothing matched these 16 checks", not "this capture is
-clean".
+## What an empty report means
+
+An empty report means **nothing matched these 16 checks**. It does **not**
+mean the capture is clean.
+
+```text
+$ oddnet analyze quiet.pcap
+No findings above the score threshold.
+```
+
+Read it as: "no rule fired on this file". It does not prove that the hosts are
+clean, that the traffic is benign, or that no data left the network. Common
+reasons for an empty report:
+
+- The traffic is encrypted and nothing looked unusual in the headers.
+- The attack is new, or it is small enough to stay under every threshold.
+- The capture is short. Beaconing needs 10 connections; scans need 10 ports
+  or hosts; a baseline needs a long, normal capture.
+- The capture was truncated by `--max-packets` (the tool warns on stderr).
+
+Treat the report as a list of leads, never as a verdict.
 
 ## Install
 
@@ -94,11 +92,15 @@ oddnet analyze capture.pcap --fail-on medium
 # Hide noise from a busy subnet
 oddnet analyze capture.pcap --allow 10.0.0.0/8 --allow 192.168.1.10
 
-# Show the top 5 only
-oddnet analyze capture.pcap --top 5
+# Show the top 5 only, and stop after 200k packets
+oddnet analyze capture.pcap --top 5 --max-packets 200000
 
 # Tune the scanners
 oddnet analyze capture.pcap --scan-ports 20 --scan-hosts 25
+
+# Baseline: learn what is normal, then compare new traffic to it
+oddnet baseline clean-day.pcap --out profile.json
+oddnet analyze new-day.pcap --baseline profile.json
 
 # Check the install and every detector
 oddnet selftest
@@ -106,6 +108,21 @@ oddnet selftest
 # Write a synthetic capture with known anomalies, then analyze it
 oddnet demo --out suspicious.pcap && oddnet analyze suspicious.pcap
 ```
+
+### Baseline scoring
+
+Without a baseline, a large flow is compared with the median flow in the same
+capture. With one, it is compared with the same host's average flow, and a
+known periodic destination stops scoring unless its interval changes.
+
+| Case | Reference | Minimum ratio | Score |
+| --- | --- | --- | --- |
+| Host in baseline | host `bytes / flows` | 4 | 55 + 10/10/10/5 |
+| Host not in baseline | median flow bytes | `--volume-ratio` (10) | 55 + 10/10/10/5 |
+
+A flow below 250 KB never scores as a volume outlier. Periodicity needs 10
+connections, a mean interval of 5 seconds or more, and a CV of 0.2 or less.
+The full weights are in [docs/baseline.md](docs/baseline.md).
 
 ## Output
 
@@ -120,54 +137,67 @@ Exit codes:
 | --- | --- |
 | `0` | No finding reached `--fail-on` |
 | `1` | At least one finding reached `--fail-on` |
-| `2` | Bad arguments or an unreadable capture |
+| `2` | Bad arguments, an unreadable capture or a bad baseline |
 | `3` | The capture parsed no packets |
 
 ## How it works
 
-1. **Read**: a small pcap and pcapng reader parses Ethernet, VLAN, IPv4, IPv6,
-   TCP, UDP, ICMP and ARP.
-2. **Group**: packets become directional flows with byte counts, TCP flags and
-   payload samples.
-3. **Detect**: each detector looks at flows or packets and returns findings
-   with evidence.
+1. **Read**: pcap and pcapng, Ethernet, VLAN (802.1Q), IPv4, IPv6, TCP, UDP,
+   ICMP and ARP. IPv4 and IPv6 fragments are reassembled before decoding.
+2. **Group**: packets become directional flows. TCP segments are reordered and
+   merged, so a header or login split over segments is still seen.
+3. **Detect**: each detector looks at packets, flows or reassembled streams.
 4. **Rank**: findings get a score, are de-duplicated per flow, and are sorted.
 
-## Validation
+## Precision and performance
 
-The tests build captures in memory, so they need no sample files.
-`oddnet selftest` proves that every detector fires on a synthetic capture and
-that a clean capture produces no findings.
+The regression set in `bench/` runs public Wireshark captures and compares the
+detector set with `bench/expected.json`:
 
-The tool was also run against these public Wireshark sample captures:
+```sh
+python bench/run.py
+```
 
-| Capture | Result |
-| --- | --- |
-| `dns.cap` | no findings (normal DNS) |
-| `http_gzip.cap` | no findings |
-| `http_redirects.pcapng` | no findings |
-| `http2-16-ssl.pcapng` | no findings |
-| `dhcp.pcap` | no findings |
-| `arp-storm.pcap` | `arp-flood` (622 ARP packets, one MAC) |
-| `dns-remoteshell.pcap` | `cleartext-protocol` (Telnet) |
-| `dns_port.pcap` | `dns-unusual-port` (DNS on UDP 65333) |
-| `fix-ssl.pcap` | `tls-anomaly` (ClientHello without SNI) |
+Results and known false positives are in [PRECISION.md](PRECISION.md).
+
+```sh
+python bench/perf.py --packets 100000
+```
+
+On a Windows 11 machine with Python 3.10, a 19.2 MB synthetic capture with
+100,000 packets took 2.14 s in total: 8.9 MB/s, with 3.7 MB of peak Python
+allocations. Real captures with many streams are slower per byte.
+
+`--max-packets` defaults to 1,000,000. When the limit is reached the tool
+stops and prints a warning on stderr, so a huge file cannot eat all RAM
+without notice.
 
 ## Limits
 
-- No live capture and no streaming. It reads files.
-- No TCP reassembly. A credential split over two segments can be missed.
-- Base domains use a short public-suffix list, not the full list.
-- Scores are heuristics. Tune the thresholds, then read the evidence.
-- pcapng timestamp options are read, but unusual link types are skipped.
+- **No live capture, no streaming.** The file must fit in memory.
+- **Encrypted payloads are opaque.** TLS, SSH and VPN contents are invisible.
+- **No host telemetry.** Memory, disk, processes and registry are out of scope.
+- **No long-term learning.** A baseline is a snapshot; it does not update
+  itself and it cannot see multi-week drift.
+- **Heuristic scoring.** A high score is a lead, not proof.
+- **TCP reassembly stops at gaps.** A credential split around a missing
+  segment can be missed.
+- **Base domains use a short public-suffix list**, so some domains group
+  incorrectly.
+- **Unusual link types are skipped**; Ethernet and raw IP are supported.
 
 ## Development
 
 ```sh
 python -m pip install -e ".[dev]"
 python -m pytest -q
+python -m pytest --cov=oddnet --cov-report=term-missing
 python -m ruff check .
+python -m ruff format --check .
+python -m mypy
 ```
+
+See [AGENTS.md](AGENTS.md) for commands, conventions and repo traps.
 
 ## License
 

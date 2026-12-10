@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.1.0] - 2026-12-10
+
+### Added
+
+- Passive pcap and pcapng reader with Ethernet, VLAN (802.1Q), IPv4, IPv6,
+  TCP, UDP, ICMP and ARP.
+- IPv4 and IPv6 fragment reassembly.
+- TCP stream reassembly, so a header or login split over segments is detected.
+- DNS over TCP, with the two-byte length prefix.
+- 16 detectors: port mismatch, DNS tunnel, DNS on a non-standard port,
+  NXDOMAIN burst, scan, ARP spoof, ARP flood, cleartext credentials, cleartext
+  protocol, suspicious port, TCP flag anomaly, HTTP anomaly, TLS anomaly,
+  beacon, volume outlier and ICMP tunnel.
+- Per-host baseline profiles (`oddnet baseline`, `--baseline`). Volume and
+  beacon scoring use the host history instead of the global median.
+- JSON, Markdown and text reports with a stable fingerprint per finding.
+- `bench/` regression set on public Wireshark captures, with expected results.
+- `bench/perf.py` for throughput and memory.
+- Packet limit with a warning (`--max-packets`, default 1,000,000).
+- CI: ruff, ruff format, mypy, pytest with 80% coverage, selftest.
+
+### Changed
+
+- Weak signals no longer score alone: a bare-IP HTTP Host adds points to
+  another signal instead of raising a finding.
+- TLS detection needs a valid handshake byte, so binary payloads are not
+  misread as TLS.
+- The DNS parser rejects names with non-DNS characters, which removes false
+  positives from random payloads.
+- `--fail-on none` no longer raises `KeyError`.
+
+### Known limits
+
+- No live capture and no streaming.
+- Encrypted payloads are opaque.
+- Baseline periodicity needs at least 10 connections per destination.

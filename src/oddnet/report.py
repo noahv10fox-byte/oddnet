@@ -20,7 +20,7 @@ def summary_line(analysis: Analysis) -> str:
     counts = {"high": 0, "medium": 0, "low": 0}
     for finding in analysis.findings:
         counts[finding.confidence] += 1
-    return (
+    text = (
         "packets: %d  flows: %d  data: %.1f KB  window: %s -> %s\n"
         "findings: %d (high %d, medium %d, low %d)"
         % (
@@ -35,6 +35,9 @@ def summary_line(analysis: Analysis) -> str:
             counts["low"],
         )
     )
+    if analysis.baseline_hosts:
+        text += "\nbaseline: %d hosts" % analysis.baseline_hosts
+    return text
 
 
 def _evidence(finding: Finding, limit: int = 64) -> str:
@@ -61,13 +64,15 @@ def format_table(analysis: Analysis, top: Optional[int] = None) -> str:
         flow = "%s -> %s" % (finding.src, finding.dst)
         if finding.dport:
             flow += ":%d" % finding.dport
-        rows.append([
-            str(finding.score),
-            finding.confidence,
-            finding.detector,
-            flow,
-            _evidence(finding),
-        ])
+        rows.append(
+            [
+                str(finding.score),
+                finding.confidence,
+                finding.detector,
+                flow,
+                _evidence(finding),
+            ]
+        )
     widths = [len(header) for header in headers]
     for row in rows:
         for index, cell in enumerate(row):
@@ -97,6 +102,7 @@ def to_dict(analysis: Analysis) -> dict:
             "first_seen": _utc(analysis.first_seen),
             "last_seen": _utc(analysis.last_seen),
             "duration_seconds": round(analysis.duration, 3),
+            "baseline_hosts": analysis.baseline_hosts,
         },
         "counts": counts,
         "findings": [finding.to_dict() for finding in analysis.findings],
@@ -112,8 +118,7 @@ def to_markdown(analysis: Analysis) -> str:
         "# oddnet report",
         "",
         "Packets: %d  |  Flows: %d  |  Window: %s to %s"
-        % (len(analysis.packets), len(analysis.flows),
-           _utc(analysis.first_seen), _utc(analysis.last_seen)),
+        % (len(analysis.packets), len(analysis.flows), _utc(analysis.first_seen), _utc(analysis.last_seen)),
         "",
         "| Score | Confidence | Detector | Flow | Evidence |",
         "| --- | --- | --- | --- | --- |",
@@ -122,9 +127,16 @@ def to_markdown(analysis: Analysis) -> str:
         flow = "%s -> %s" % (finding.src, finding.dst)
         if finding.dport:
             flow += ":%d" % finding.dport
-        lines.append("| %d | %s | %s | `%s` | %s |"
-                     % (finding.score, finding.confidence, finding.detector,
-                        flow, _evidence(finding, 80).replace("|", "\\|")))
+        lines.append(
+            "| %d | %s | %s | `%s` | %s |"
+            % (
+                finding.score,
+                finding.confidence,
+                finding.detector,
+                flow,
+                _evidence(finding, 80).replace("|", "\\|"),
+            )
+        )
     if not analysis.findings:
         lines.append("| - | - | - | - | No findings above the score threshold |")
     return "\n".join(lines) + "\n"
