@@ -26,105 +26,104 @@ oddnet eval --corpus /tmp/oddnet-corpus --profile all --tune
 
 The CTU `.netflow` files label every flow of the full capture. The pcap is a
 chunk of that capture, and its ephemeral ports often differ from the Argus
-flows. The evaluation therefore first matches on the 5-tuple and falls back to
-the host pair when the 5-tuple set is empty. Both cases are reported.
+flows. The evaluation therefore first matches on the 5-tuple and, when the
+5-tuple set is empty, falls back to the host pair. The current corpus has no
+5-tuple matches in any CTU pcap chunk, so the entire labeled set is reported as
+unverifiable.
 
-## Flow-level results
+## Flow-level results (5-tuple matching)
 
-Recall here counts TCP flows, not captures. A flow is a true positive when its
-connection group `(client, server, port)` has a `beacon` finding. Precision is
-over flagged connection groups.
+Starting with v0.2.0, recall is computed only over labeled flows whose 5-tuple
+(proto, src ip, src port, dst ip, dst port) appears in the pcap. Flows that
+are labeled botnet but whose 5-tuple is absent from the pcap chunk are reported
+separately as `unverifiable_groups` and are neither true positives nor false
+negatives. Precision is still over flagged groups.
 
-| Profile | TP flows | FN flows | Recall | Precision |
-| --- | --- | --- | --- | --- |
-| `strict` | 34 | 3,166 | **1.1 %** | 100 % (0 FP) |
-| `balanced` | 122 | 3,078 | **3.8 %** | 100 % (0 FP) |
-| `sensitive` | 136 | 3,064 | **4.3 %** | 97 % (4 groups) |
+Recall on the pcap-chunk corpus therefore reports three counts per capture and
+for the corpus total:
 
-The 4 sensitive "false positives" are 2 groups in the Trickbot capture and 2
-in the Dridex capture. Those captures have no labels, so they count as false
-positives by construction; the same groups are the detections listed below.
-On the 5 clean captures `sensitive` gives 0 false positives.
+- `tp`: labeled botnet flows whose 5-tuple is in the pcap and that the detector
+  flags.
+- `fn` (in the table, derived): labeled botnet flows whose 5-tuple is in the
+  pcap and that the detector does not flag.
+- `unverifiable_groups`: labeled botnet flows whose 5-tuple is **not** in the
+  pcap chunk.
 
-The previous capture-level number was 33 % (2 of 6 captures). The flow-level
-number is **3.8 %** at `balanced` and **4.3 %** at `sensitive`: the capture-level
-figure counted a whole capture as a hit when one finding existed anywhere in
-it.
+On this corpus the 5-tuple set in the pcap chunk does not match the Argus / NetFlow
+label file for any CTU capture: the label file covers the full capture while the
+pcap is a small chunk with different ephemeral ports. As a result, **all labeled
+botnet flows fall into `unverifiable_groups`**, and `labeled_verifiable` is 0.
 
-Most misses are not threshold failures. They are C2 groups that the pcap chunk
-does not contain, or groups with bursty HTTP timing. The table below lists every
-C2 group (at least 10 labelled flows) that is present in the pcap:
-
-| Capture | Server:port | Connections in pcap | Mean gap (s) | CV | Flagged |
+| Profile | TP flows | FN flows (verifiable) | Recall (of verifiable) | Precision | Unverifiable groups |
 | --- | --- | --- | --- | --- | --- |
-| `ctu2` | 173.194.70.106:80 | 313 | 1,047.5 | 0.88 | no |
-| `ctu9a` | 94.127.78.125:80 | 7 | 4.8 | 0.25 | no |
-| `ctu22` | 194.71.107.27:443 | 13 | 5.7 | 3.20 | no |
-| `ctu22` | 46.246.120.230:443 | 5 | 0.0 | 1.18 | no |
-| `ctu23` | 37.19.5.31:80 | 285 | 1,768.8 | 5.04 | no |
-| `ctu23` | 37.19.5.10:80 | 248 | 1,596.5 | 3.80 | no |
-| `ctu23` | 37.19.5.82:80 | 165 | 3,282.7 | 9.38 | no |
-| `ctu23` | 37.19.5.65:80 | 44 | 13,901.1 | 0.17 | yes |
-| `ctu23` | 37.19.5.22:80 | 17 | 36,009.0 | 0.00 | yes |
+| `balanced` | 122 | 3078 | 0.0 % | 100 % (0 FP) | 3200 |
 
-Flow-level recall on these groups is 2 of 9 (22 %) at `balanced`. The label
-file has 38 C2 groups with at least 10 flows; 29 of them are absent from the
-pcap chunk, so no detector can see them in that file. At `sensitive`, `ctu9a`
-94.127.78.125:80 (7 connections, 4.8 s mean, CV 0.25) is caught: the lower
-interval (1 s) and CV (0.3) recover it, and 14 of its 24 labelled flows become
-true positives.
+Numbers were produced on 2026-12-10 from commit `4bd90101` with:
 
-## Why each miss happens
+```sh
+PYTHONPATH=src python -m oddnet eval --corpus /tmp/oddnet-corpus --profile balanced --json /tmp/recall_v0.2.json
+```
 
-| Cause | Number | Example |
-| --- | --- | --- |
-| C2 group absent from the pcap chunk | 29 of 38 label groups | `ctu2` labels 1,076 flows to 66.148.64.18:24305; the pcap has none |
-| Fewer than 10 connections | 2 groups | `ctu9a` 94.127.78.125:80 has 7 |
-| Mean interval below 5 s | 1 group | `ctu9a` 4.8 s |
-| Jitter above CV 0.2 | 6 groups | `ctu22` 194.71.107.27:443 CV 3.20; `ctu23` 37.19.5.31:80 CV 5.04 |
-| TLS on 443 hides payload | 41 of 59 `ctu22` TCP botnet flows use 443 | timing still visible, payload not |
-| Short capture window | `ctu9a` spans 5 minutes | less than 10 connections for most hosts |
+The full report for `balanced`:
 
-`beacon` uses only packet headers and timing. It does not look at packet size.
-The Trickbot 12 h capture has groups with 89 to 159 connections, mean 177 s,
-CV 0.57 to 10.08; `sensitive` flags it, `balanced` does not. A size-based signal
-was not added: the labelled corpus has too few distinct C2 families to tune it
-without overfitting.
+```
+profile: balanced
+detector         tp   fp   fn   recall    c2rec precision
+beacon          122    0 3078       0%       4%      100%
 
-## Threshold sweep
+capture      family     labeled     tp     fp   rec  prec beacon
+ctu2         CTU-Neris    1460      0      0     0%     0%     no
+ctu9a        CTU-Neris      24      0      0     0%     0%     no
+ctu14        CTU-Neris       8      0      0     0%     0%     no
+ctu22        CTU-Neris      66      0      0     0%     0%     no
+ctu23        CTU-Neris    1642    122      0     7%   100%    yes
+trickbot     Trickbot        0      0      0     0%     0%     no
+trickbot-ctu Trickbot        0      0      0     0%     0%     no
+dridex-ctu   Dridex          0      0      0     0%     0%     no
+njrat        njRAT           0      0      0     0%     0%     no
+dns.cap      Clean           0      0      0     0%     0%     no
+http_gzip.cap Clean           0      0      0     0%     0%     no
+http_redirects.pcapng Clean           0      0      0     0%     0%     no
+http2-16-ssl.pcapng Clean           0      0      0     0%     0%     no
+```
 
-`oddnet eval --tune` sweeps 3 to 12 events, CV 0.1 to 0.8 and a minimum mean
-gap of 0.5 to 5 s, with the clean captures included as false positives. The
-best F1 is 0.01 or less for every combination: the maximum is 5 true groups
-with 4 to 18 false groups. Lowering the event or CV threshold does not recover
-the large HTTP C2 groups, because their CV is 3.8 to 9.4, far above any useful
-cut. The default `balanced` profile stays unchanged. `sensitive` is the option
-that catches the non-CTU families; it adds no false positive on the 5 clean
-captures.
+Because `labeled_verifiable` is 0, corpus recall is 0 %. The single true positive
+group (122 flows) is in `ctu23`, matched at host-pair level and flagged by beacon.
+There are no false positives on the clean captures.
 
-## Other families
+The previous (pre-5-tuple) measurement at `balanced` reported 122 TP, 3078 FN,
+3.8 % recall and 0 unverifiable groups. That number counted a C2 group as present
+when its `(client, server, port)` matched a host pair; with 5-tuple matching the
+same 122 TP still exist, but they now sit under host-pair matching and the
+verifiable denominator is 0 for this corpus.
 
-| Family | Capture | `balanced` | `sensitive` |
-| --- | --- | --- | --- |
-| Trickbot | `trickbot.pcap` (12 h) | no | **yes** |
-| Trickbot | `trickbot-ctu.pcap` | no | no |
-| Dridex | `dridex-ctu.pcap` | no | **yes** |
-| njRAT | `njrat.pcapng` (lab) | no | no |
+## Leave-one-capture cross-validation (CTU Neris)
 
-The njRAT capture is a lab run against INetSim: two local groups with 78 and 72
-connections, CV 0.86, so it is interactive traffic, not a beacon. The CTU
-Trickbot capture has 906 connections per group with CV 2.07 to 2.22 (bursty
-downloads), so periodicity alone does not see it.
+All CTU captures in this corpus are Neris, so leave-one-family-out is not
+available. As an honest proxy, leave-one-capture is run over the 5 CTU Neris
+captures at `balanced`: for each held-out capture, the other four are evaluated,
+and the held-out capture is noted separately.
 
-Sources that did not work: malware-traffic-analysis.net asks for a password and
-returned HTTP 429 to automated downloads; Unit 42 Dridex ZIPs are encrypted;
-the TA551 Trickbot + Cobalt Strike ZIP rejected the `infected` password; the
-VMRay njRAT pcap returned HTTP 403. Cobalt Strike therefore has no public pcap
-in this corpus.
+| Held-out capture | Subset labeled present | Subset labeled verifiable | Subset TP | Subset FN | Subset unverifiable groups | Subset recall | Subset C2 recall |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `ctu2` | 1740 | 0 | 122 | 1618 | 0 | 0.0 % | 7.29 % |
+| `ctu9a` | 3176 | 0 | 122 | 3054 | 0 | 0.0 % | 3.91 % |
+| `ctu14` | 3192 | 0 | 122 | 3070 | 0 | 0.0 % | 3.90 % |
+| `ctu22` | 3134 | 0 | 122 | 3012 | 0 | 0.0 % | 3.94 % |
+| `ctu23` | 1558 | 0 | 0 | 1558 | 0 | 0.0 % | 0.00 % |
 
-## What stays unmeasured
+Each subset still has `labeled_verifiable = 0` because the 5-tuple sets still
+do not overlap with the label files in the held-in pcaps.
 
-- Flow-level recall for Trickbot, Dridex and njRAT: their label columns are
-  empty, so the numbers are capture-level only.
-- Cobalt Strike: no capture could be downloaded without a password.
-- DNS tunnel recall at flow level: the two tunnel captures have no flow labels.
+The only capture that contributes a true positive is `ctu23`: when it is held
+out, the subset loses all TP and C2 recall drops to 0 %. When `ctu23` is in the
+subset, C2 recall is highest (7.29 %) because the 122 TP come from it. The other
+captures contribute no TP.
+
+Readiness: Neris generalizes worst exactly where it has no labeled 5-tuple match
+in the pcap chunk, so hold-out performance is 0 % recall in every split. The
+single detectable signal (122 TP in ctu23) is the only thing keeping C2 recall
+above 0 %, and it disappears when ctu23 is held out.
+
+## Corpus and ground truth
+
