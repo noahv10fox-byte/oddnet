@@ -27,9 +27,60 @@ oddnet eval --corpus /tmp/oddnet-corpus --profile all --tune
 The CTU `.netflow` files label every flow of the full capture. The pcap is a
 chunk of that capture, and its ephemeral ports often differ from the Argus
 flows. The evaluation therefore first matches on the 5-tuple and, when the
-5-tuple set is empty, falls back to the host pair. The current corpus has no
-5-tuple matches in any CTU pcap chunk, so the entire labeled set is reported as
-unverifiable.
+5-tuple set is empty, falls back to the host pair.
+
+### Can the 5-tuple be matched at all?
+
+`bench/diagnose_match.py` reads the same readers used by `oddnet eval` and
+compares the labeled flows of `ctu23` with the flows the pcap reader builds.
+For each botnet flow it tests four strategies:
+
+- a) strict 5-tuple: proto, src ip, src port, dst ip, dst port
+- b) host pair only: proto, src ip, dst ip (ports ignored)
+- c) dst ip + dst port inside a 60s window of the labeled start time
+- d) src ip + dst port, protocol ignored
+
+Run:
+
+```sh
+PYTHONPATH=src python bench/diagnose_match.py
+```
+
+Observed over the full label set of `ctu23.netflow` (974 botnet rows) against
+the pcap reader output (27,499 packets, 1,896 flows):
+
+| Strategy | Matches |
+| --- | --- |
+| a) strict 5-tuple | 0 |
+| b) host pair only | 0 |
+| c) dst ip+port, 60s window | 0 |
+| d) src ip+dst port (no proto) | 0 |
+
+The raw first lines also show that the two sources live in different worlds:
+
+- First label line (raw): `StartTime	Dur	Proto	SrcAddr	Sport	Dir	DstAddr	Dport	State	sTos	dTos	TotPkts	TotBytes	Label`
+- First pcap packet (reader output): `Packet(ts=7.183465, src='fe80::1daf:d1a3:4b5:ff61', dst='ff02::1:2', sport=546, dport=547, proto='udp', size=133, ...)`
+
+Interpretation: the `.netflow` file labels the whole CTU capture, while the
+packaged `ctu23.pcap` is a small chunk at the start of that capture with
+different flows. None of the four matching strategies finds even one labeled
+flow in that chunk, so the CTU part of this corpus is **not measurable with the
+5-tuple** as packaged. The honest result is “no medible” here, not a 0 % that
+could be mistaken for a real detection rate.
+
+Because of that, the CTU numbers in this document are reported as:
+
+- `labeled_present`: 3,200 flows (all labeled botnet flows in the corpus)
+- `labeled_verifiable`: 0 flows (none of them can be matched to the pcap chunks)
+- `unverifiable_groups`: 3,200 flows (all labeled flows fall here)
+- `tp`: 122 flows (the only true positives come from host-pair matching in ctu23)
+- `recall`: not meaningful over 0 verifiable flows
+
+A future measurement that wants a real recall number needs either a pcap chunk
+that overlaps the labeled 5-tuples or an explicit matching rule (for example,
+same dst ip + dst port within a time window of the labeled start). That rule was
+not added here, because the packaged CTU chunk does not contain the labeled
+flows and inventing a match just to get a number would fake the result.
 
 ## Flow-level results (5-tuple matching)
 
@@ -39,29 +90,23 @@ are labeled botnet but whose 5-tuple is absent from the pcap chunk are reported
 separately as `unverifiable_groups` and are neither true positives nor false
 negatives. Precision is still over flagged groups.
 
-Recall on the pcap-chunk corpus therefore reports three counts per capture and
-for the corpus total:
+On the packaged CTU corpus, `labeled_verifiable` is 0, so recall over verifiable
+flows is not a usable number. The three counts that are available are:
 
-- `tp`: labeled botnet flows whose 5-tuple is in the pcap and that the detector
-  flags.
-- `fn` (in the table, derived): labeled botnet flows whose 5-tuple is in the
-  pcap and that the detector does not flag.
-- `unverifiable_groups`: labeled botnet flows whose 5-tuple is **not** in the
-  pcap chunk.
+- `tp`: labeled botnet flows that are in the pcap and that the detector flags.
+- `labeled_verifiable`: labeled botnet flows that are in the pcap (the denominator
+  for recall). 0 here.
+- `unverifiable_groups`: labeled botnet flows that are **not** in the pcap chunk.
 
-On this corpus the 5-tuple set in the pcap chunk does not match the Argus / NetFlow
-label file for any CTU capture: the label file covers the full capture while the
-pcap is a small chunk with different ephemeral ports. As a result, **all labeled
-botnet flows fall into `unverifiable_groups`**, and `labeled_verifiable` is 0.
+| Profile | TP flows | Labeled verifiable | Unverifiable groups | Recall (of verifiable) | Precision | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `balanced` | 122 | 0 | 3,200 | not meaningful | 100 % (0 FP) | CTU chunk does not overlap labels |
 
-| Profile | TP flows | FN flows (verifiable) | Recall (of verifiable) | Precision | Unverifiable groups |
-| --- | --- | --- | --- | --- | --- |
-| `balanced` | 122 | 3078 | 0.0 % | 100 % (0 FP) | 3200 |
-
-Numbers were produced on 2026-12-10 from commit `4bd90101` with:
+Numbers were produced on 2026-12-10 from commit `0718a79` with:
 
 ```sh
-PYTHONPATH=src python -m oddnet eval --corpus /tmp/oddnet-corpus --profile balanced --json /tmp/recall_v0.2.json
+PYTHONPATH=src python -m oddnet eval --corpus /tmp/oddnet-corpus --profile balanced
+PYTHONPATH=src python bench/diagnose_match.py
 ```
 
 The full report for `balanced`:
@@ -87,15 +132,13 @@ http_redirects.pcapng Clean           0      0      0     0%     0%     no
 http2-16-ssl.pcapng Clean           0      0      0     0%     0%     no
 ```
 
-Because `labeled_verifiable` is 0, corpus recall is 0 %. The single true positive
-group (122 flows) is in `ctu23`, matched at host-pair level and flagged by beacon.
-There are no false positives on the clean captures.
+The 122 true positives are in `ctu23`, where the only finding is by host-pair
+matching; there are no false positives on the clean captures.
 
-The previous (pre-5-tuple) measurement at `balanced` reported 122 TP, 3078 FN,
+The previous (pre-5-tuple) measurement at `balanced` reported 122 TP, 3,078 FN,
 3.8 % recall and 0 unverifiable groups. That number counted a C2 group as present
 when its `(client, server, port)` matched a host pair; with 5-tuple matching the
-same 122 TP still exist, but they now sit under host-pair matching and the
-verifiable denominator is 0 for this corpus.
+same 122 TP still exist, but the verifiable denominator is 0 for this corpus.
 
 ## Leave-one-capture cross-validation (CTU Neris)
 
