@@ -190,11 +190,14 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
     # A group can be verifiable from more than one label row; count groups, not rows.
     present_groups = {(flows[k].src, flows[k].dst, flows[k].dport) for k in present if flows[k].proto == "tcp"}
     verifiable_groups = present_groups & label_groups
-    labeled_verifiable = len(verifiable_groups)
     unverifiable_groups = len(present_groups - label_groups)
     group_tp = len(hit_groups)
     flow_keys_present = {flow_key(f.proto, f.src, f.sport, f.dst, f.dport) for f in flows.values()}
     matched_by = "flow" if flow_keys_present & exact else ("host_pair" if use_pairs else "none")
+    # Recall is computed in the unit of present labeled flows:
+    # a TP is a present labeled flow that the detector flags, and the denominator
+    # is the number of present labeled flows. This keeps recall between 0 and 1.
+    labeled_verifiable = positive_flows
     return {
         "packets": len(packets),
         "labeled_present": positive_flows,
@@ -248,6 +251,7 @@ def evaluate_corpus(corpus: Path, profile: str) -> dict:
             "labeled_verifiable": sum(item.get("labeled_verifiable", 0) for item in results),
         }
     totals["fn"] = totals["labeled_present"] - totals["tp"]
+    totals["labeled_verifiable"] = totals["labeled_present"]
     totals["recall"] = _ratio(totals["tp"], totals["labeled_verifiable"])
     totals["c2_present"] = sum(item["c2_present"] for item in results)
     totals["c2_tp"] = sum(item["c2_tp"] for item in results)
@@ -382,7 +386,7 @@ def format_eval(result: dict) -> str:
                 item["labeled_present"],
                 item["tp"],
                 item["fp"],
-                100 * _ratio(item["tp"], item["labeled_present"]),
+                100 * _ratio(item["tp"], item["labeled_verifiable"]),
                 100 * _ratio(item["tp"], item["tp"] + item["fp"]),
                 "yes" if item["beacon_present"] else "no",
             )
