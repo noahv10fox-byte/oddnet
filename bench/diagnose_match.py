@@ -131,7 +131,10 @@ def main() -> int:
     flows = build_flows(packets)
 
     print("label rows total        = %d" % len(label_rows))
-    print("botnet label rows       = %d" % sum(1 for r in label_rows if (r.label or "").lower().find("botnet") >= 0))
+    print(
+        "botnet label rows       = %d"
+        % sum(1 for r in label_rows if (r.label or "").lower().find("botnet") >= 0)
+    )
     print("pcap packets            = %d" % len(packets))
     print("pcap flows              = %d" % len(flows))
     print()
@@ -139,7 +142,10 @@ def main() -> int:
     print("=== first 20 botnet label rows (proto, src, sport, dst, dport) ===")
     labels = first_labeled(label_rows, 20)
     for i, r in enumerate(labels, 1):
-        print("%2d %-6s %-16s %6d -> %-16s %6d  %s" % (i, r.proto, r.src, r.sport, r.dst, r.dport, (r.label or "")[:40]))
+        print(
+            "%2d %-6s %-16s %6d -> %-16s %6d  %s"
+            % (i, r.proto, r.src, r.sport, r.dst, r.dport, (r.label or "")[:40])
+        )
     print()
 
     print("=== first 20 pcap flows (proto, src, sport, dst, dport) ===")
@@ -165,10 +171,14 @@ def main() -> int:
         r = labels[0]
         proto, src, sport, dst, dport = pcap_flows[0]
         print("=== concrete pair for visual check ===")
-        print("LABEL row: proto=%-6s src=%-16s sport=%-6s dst=%-16s dport=%-6s  label=%s" % (
-            r.proto, r.src, str(r.sport), r.dst, str(r.dport), (r.label or "")[:40]))
-        print("PCAP flow: proto=%-6s src=%-16s sport=%-6s dst=%-16s dport=%-6s" % (
-            str(proto), str(src), str(sport), str(dst), str(dport)))
+        print(
+            "LABEL row: proto=%-6s src=%-16s sport=%-6s dst=%-16s dport=%-6s  label=%s"
+            % (r.proto, r.src, str(r.sport), r.dst, str(r.dport), (r.label or "")[:40])
+        )
+        print(
+            "PCAP flow: proto=%-6s src=%-16s sport=%-6s dst=%-16s dport=%-6s"
+            % (str(proto), str(src), str(sport), str(dst), str(dport))
+        )
         print()
         print("field-by-field diff:")
         fields = [
