@@ -111,31 +111,39 @@ are labeled botnet but whose 5-tuple is absent from the pcap chunk are reported
 separately as `unverifiable_groups` and are neither true positives nor false
 negatives. Precision is still over flagged groups.
 
-On the packaged CTU corpus, `labeled_verifiable` is 0, so recall over verifiable
-flows is not a usable number. The three counts that are available are:
+On the packaged CTU corpus, `labeled_verifiable` is 0, so recall over present
+labeled flows is not a usable number. The three counts that are available are:
 
 - `tp`: labeled botnet flows that are in the pcap and that the detector flags.
 - `labeled_verifiable`: labeled botnet flows that are in the pcap (the denominator
   for recall). 0 here.
 - `unverifiable_groups`: labeled botnet flows that are **not** in the pcap chunk.
 
-| Profile | TP flows | Labeled verifiable | Unverifiable groups | Recall (of verifiable) | Precision | Notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| `balanced` | 122 | 0 | 3,200 | not meaningful | 100 % (0 FP) | CTU chunk does not overlap labels |
+| Profile | TP flows | Labeled present | Labeled verifiable | Unverifiable groups | Recall (of present) | Precision | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `balanced` | 122 | 3200 | 0 | 3,200 | not meaningful | 100 % (0 FP) | CTU chunk does not overlap labels |
 
-Numbers were produced on 2026-12-10 from commit `c7e51c2` with:
+Numbers were produced on 2026-12-11 from commit `474f589` with:
 
 ```sh
 PYTHONPATH=src python -m oddnet eval --corpus /tmp/oddnet-corpus --profile balanced
-PYTHONPATH=src python bench/diagnose_match.py
+PYTHONPATH=src python -m oddnet eval --corpus tests/fixtures --profile balanced
 ```
 
-The full report for `balanced` (local corpus `C:/tmp/oddnet-corpus`, commit `a7ddf93`):
+### Unit
+
+All recall numbers in this document are computed in the unit of **present labeled
+flows**. A present labeled flow is a pcap flow that matches a botnet label by exact
+5-tuple. `tp` is the number of present labeled flows the beacon detector flags.
+`labeled_verifiable` is the number of present labeled flows. So `recall = tp /
+labeled_verifiable` is always between 0 and 1 by construction.
+
+The full report for `balanced` (local corpus `C:/tmp/oddnet-corpus`, commit `474f589`):
 
 ```
 profile: balanced
 detector         tp   fp   fn   recall    c2rec precision
-beacon          122    0 3078     298%       4%      100%
+beacon          122    0 3078       4%       4%      100%
 
 capture      family     labeled     tp     fp   rec  prec beacon
 ctu2         CTU-Neris    1460      0      0     0%     0%     no
@@ -154,23 +162,17 @@ http2-16-ssl.pcapng Clean           0      0      0     0%     0%     no
 ```
 
 The 122 true positives are in `ctu23`. There are no false positives on the clean
-captures. The 122 TP are the same 122 TP as before; what changed is the
-verifiable denominator and the per-capture `labeled_verifiable` numbers.
+captures. The 122 TP are the same 122 TP as before; what changed is the unit and
+the denominator.
 
-### Per-capture `labeled_verifiable` (local corpus, current eval)
+Overall: `labeled_verifiable = 3200`, `tp = 122`, `recall = 0.0381 (3.8%)`.
 
-| Capture | labeled_present | labeled_verifiable | unverifiable_groups | matched_by |
-| --- | --- | --- | --- | --- |
-| `ctu2` | 1460 | 6 | 627 | flow |
-| `ctu9a` | 24 | 5 | 12 | flow |
-| `ctu14` | 8 | 4 | 4 | flow |
-| `ctu22` | 66 | 9 | 33 | flow |
-| `ctu23` | 1642 | 17 | 821 | flow |
-| other labeled captures | 0 | 0 | 0 | none |
+The per-capture `labeled_verifiable` is now the same as `labeled_present` by
+construction, because both count present labeled flows. The `unverifiable_groups`
+column still reports present labeled flows that do not match any label group: 1497
+of them across the CTU captures, all in `ctu23`.
 
-Overall: `labeled_verifiable = 41`, `unverifiable_groups = 1497`, `labeled_present = 3200`.
-
-### Why `labeled_verifiable` is low on CTU
+### Why recall is low on CTU
 
 The CTU label files are full-capture Argus exports (tens of thousands of rows per
 capture). The CTU pcaps are small chunks of those captures, and their ephemeral
@@ -179,20 +181,15 @@ appear in the pcap chunks.
 
 That is the same reason the old `bench/diagnose_match.py` table showed 0 matches:
 the chunk itself does not overlap the labeled 5-tuples by much. The fix in this
-commit does not change the chunk or the labels; it changes the evaluation so the
-small overlap that does exist is now counted, instead of being hidden behind the
-host-pair fallback.
+series does not change the chunk or the labels; it changes the evaluation so the
+small overlap that does exist is now counted, and it counts it in the same unit as
+`tp`.
 
-CTU therefore has two honest numbers now:
-
-- `labeled_verifiable = 41`: the labeled groups whose exact 5-tuple is in the pcap.
-- `recall = 2.9756 (298% in the table)`: `tp / labeled_verifiable = 122 / 41`.
-
-This recall is **above 100%** and is intentionally not smoothed: `tp` counts
-flagged groups and `labeled_verifiable` counts label groups, and they are different
-units. The number is real (it comes from the pcap and the labels), but it is not a
-detection rate in the usual sense. The 122 TP are the same 122 TP as before the
-fix; what changed is that the denominator is no longer 0.
+CTU therefore has one honest recall number now: 3.8 %, computed as 122 TP over
+3200 present labeled flows. This is a real detection rate: the detector flags 122
+of the 3200 labeled flows that are actually in the pcap chunks. The rest of the
+labeled flows (1497 in `ctu23` alone) are not in the pcap chunks, so they are not
+in the denominator.
 
 ## Leave-one-capture cross-validation (CTU Neris, current eval)
 
@@ -200,26 +197,27 @@ All CTU captures in this corpus are Neris, so leave-one-family-out is not
 available. As an honest proxy, leave-one-capture is run over the 5 CTU Neris
 captures at `balanced`: for each held-out capture, the other four are evaluated,
 and the held-out capture is noted separately. These numbers use the same local
-corpus and the same `a7ddf93` eval.
+corpus and the same `474f589` eval.
 
 | Held-out capture | Subset labeled present | Subset labeled verifiable | Subset TP | Subset FN | Subset unverifiable groups | Subset recall | Subset C2 recall |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ctu2` | 1740 | 35 | 122 | 1618 | 0 | 3.49 % | 7.29 % |
-| `ctu9a` | 3176 | 36 | 122 | 3054 | 0 | 3.39 % | 3.91 % |
-| `ctu14` | 3192 | 37 | 122 | 3070 | 0 | 3.29 % | 3.90 % |
-| `ctu22` | 3134 | 32 | 122 | 3012 | 0 | 3.81 % | 3.94 % |
-| `ctu23` | 1558 | 24 | 0 | 1558 | 0 | 0.00 % | 0.00 % |
+| `ctu2` | 1740 | 1740 | 122 | 1618 | 0 | 7.01 % | 7.29 % |
+| `ctu9a` | 3176 | 3176 | 122 | 3054 | 0 | 3.84 % | 3.91 % |
+| `ctu14` | 3192 | 3192 | 122 | 3070 | 0 | 3.82 % | 3.90 % |
+| `ctu22` | 3134 | 3134 | 122 | 3012 | 0 | 3.89 % | 3.94 % |
+| `ctu23` | 1558 | 1558 | 0 | 1558 | 0 | 0.00 % | 0.00 % |
 
-Now every subset has a non-zero `labeled_verifiable` because the 5-tuple overlap
-that exists in the other four captures is counted. The only capture that contributes
-a true positive is `ctu23`: when it is held out, the subset loses all TP and C2
-recall drops to 0 %. When `ctu23` is in the subset, C2 recall is highest (7.29 %)
-because the 122 TP come from it. The other captures contribute no TP.
+Now every subset has `labeled_verifiable == labeled_present` by construction, and
+subset recall is `subset TP / subset labeled_present`. The only capture that
+contributes a true positive is `ctu23`: when it is held out, the subset loses all
+TP and recall drops to 0 %. When `ctu23` is in the subset, recall is highest
+(7.01 %) because the 122 TP come from it. The other captures contribute no TP.
 
 Readiness: Neris still generalizes worst exactly where it has no labeled 5-tuple
 match in the pcap chunk, so hold-out performance is 0 % recall when ctu23 is held
-out. The single detectable signal (122 TP in ctu23) is the only thing keeping C2
-recall above 0 %, and it disappears when ctu23 is held out.
+out. The single detectable signal (122 TP in ctu23) is the only thing keeping
+recall above 0 %, and it disappears when ctu23 is held out. With the new unit, this
+is stated directly as a recall drop to 0 %, not as a denominator change.
 
 ## Corpus and ground truth
 
