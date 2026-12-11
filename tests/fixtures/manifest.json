@@ -1,0 +1,17 @@
+{
+  "captures": [
+    {
+      "name": "clean",
+      "family": "clean",
+      "pcap": "clean.pcap",
+      "kind": "clean"
+    },
+    {
+      "name": "bot",
+      "family": "CTU-Neris",
+      "pcap": "bot.pcap",
+      "labels": "labels/bot.netflow",
+      "kind": "labeled"
+    }
+  ]
+}

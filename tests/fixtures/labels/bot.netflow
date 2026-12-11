@@ -1,0 +1,2 @@
+StartTime	Dur	Proto	SrcAddr	Sport	Dir	DstAddr	Dport	State	sTos	dTos	TotPkts	TotBytes	Label
+0.0	1.0	tcp	10.0.0.50	50001	-	10.0.0.99	4443	-	0	0	15	346	From-Botnet-V2-TCP-Established
