@@ -67,6 +67,17 @@ def test_evaluate_corpus_with_unverifiable_label(tmp_path):
     assert totals.get("labeled_verifiable", 0) == 0
 
 
+def test_mini_corpus_labeled_verifiable_is_positive(tmp_path):
+    """The synthetic mini-corpus in tests/fixtures matches by exact 5-tuple,
+    so labeled_verifiable must be greater than 0 and recall must be 100%."""
+    from pathlib import Path
+    result = evaluate_corpus(Path("tests/fixtures"), "balanced")
+    bot = next(c for c in result["captures"] if c["name"] == "bot")
+    assert bot["labeled_verifiable"] > 0
+    assert bot["labeled_verifiable"] == bot["labeled_present"]
+    assert result["totals"]["recall"] == 1.0
+
+
 def test_tuning_returns_a_grid(tmp_path):
     corpus = _corpus(tmp_path)
     rows = tune_thresholds(corpus)

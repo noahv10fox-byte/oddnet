@@ -109,20 +109,23 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
     analysis = analyze(packets, settings)
     positives = [label for label in labels if is_botnet(label.label)]
     exact = {flow_key(label.proto, label.src, label.sport, label.dst, label.dport) for label in positives}
-    # The Argus label file covers the whole capture; a pcap chunk often holds
-    # the same hosts with different ephemeral ports. Fall back to host pairs.
-    pairs = {frozenset((label.src, label.dst)) for label in positives}
-    use_pairs = not (exact & set(flows)) and bool(pairs)
     present: Dict[tuple, LabelFlow] = {}
     for key, flow in flows.items():
-        if key in exact:
+        fk = flow_key(flow.proto, flow.src, flow.sport, flow.dst, flow.dport)
+        if fk in exact:
             present[key] = next(
                 label
                 for label in positives
-                if flow_key(label.proto, label.src, label.sport, label.dst, label.dport) == key
+                if flow_key(label.proto, label.src, label.sport, label.dst, label.dport) == fk
             )
-        elif use_pairs and frozenset((flow.src, flow.dst)) in pairs:
-            present[key] = LabelFlow(flow.proto, flow.src, flow.sport, flow.dst, flow.dport, "botnet")
+    use_pairs = not present and bool(exact)
+    if use_pairs:
+        pairs = {frozenset((label.src, label.dst)) for label in positives}
+        for key, flow in flows.items():
+            if key in present:
+                continue
+            if frozenset((flow.src, flow.dst)) in pairs:
+                present[key] = LabelFlow(flow.proto, flow.src, flow.sport, flow.dst, flow.dport, "botnet")
 
     candidates = beacon_candidates(packets, settings)
     by_group = {(item["src"], item["dst"], item["dport"]): item for item in candidates}
@@ -185,18 +188,20 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
 
     # Only labeled flows whose group matches a label group are verifiable.
     # A group can be verifiable from more than one label row; count groups, not rows.
-    present_groups = {key for key, _ in present.items() if flows[key].proto == "tcp"}
+    present_groups = {(flows[k].src, flows[k].dst, flows[k].dport) for k in present if flows[k].proto == "tcp"}
     verifiable_groups = present_groups & label_groups
     labeled_verifiable = len(verifiable_groups)
     unverifiable_groups = len(present_groups - label_groups)
     group_tp = len(hit_groups)
+    flow_keys_present = {flow_key(f.proto, f.src, f.sport, f.dst, f.dport) for f in flows.values()}
+    matched_by = "flow" if flow_keys_present & exact else ("host_pair" if use_pairs else "none")
     return {
         "packets": len(packets),
         "labeled_present": positive_flows,
         "labeled_total": len(positives),
         "labeled_verifiable": labeled_verifiable,
         "unverifiable_groups": unverifiable_groups,
-        "matched_by": "flow" if exact & set(flows) else ("host_pair" if use_pairs else "none"),
+        "matched_by": matched_by,
         "tp": true_positive,
         "c2_present": c2_flows,
         "c2_tp": c2_hits,

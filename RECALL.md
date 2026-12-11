@@ -222,13 +222,11 @@ Measured numbers on `tests/fixtures` at `balanced`:
 
 | Profile | TP | FP | FN | Labeled present | Labeled verifiable | Unverifiable groups | Recall (of verifiable) | Precision | Beacon |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `balanced` | 1 | 0 | 0 | 1 | 0 | 1 | not meaningful (0 verifiable) | 100% | yes |
+| `balanced` | 1 | 0 | 0 | 1 | 1 | 0 | 100% | 100% | yes |
 
 The single true positive is the beacon group in `bot.pcap`. There are no false
-positives on `clean.pcap`. The labeled flow is matched at host-pair level
-(`10.0.0.50, 10.0.0.99`), not at 5-tuple level, so `labeled_verifiable` is 0
-and the 5-tuple recall is not meaningful. The detector still finds the beacon
-and precision is 100%.
+positives on `clean.pcap`. The labeled flow now matches at exact 5-tuple level,
+so `labeled_verifiable` is 1 and the 5-tuple recall is 100%. Precision is 100%.
 
 This is the only measurement in the repo where the detector demonstrably flags
 a labeled botnet pattern without any CTU data. It is the honest baseline for the
