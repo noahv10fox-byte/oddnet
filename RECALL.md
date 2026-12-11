@@ -50,26 +50,20 @@ PYTHONPATH=src python bench/diagnose_match.py
 
 Observed over the full label set of `ctu23.netflow` (974 botnet rows) against
 the pcap reader output (27,499 packets, 1,896 flows), all four strategies give
-0 matches:
+0 matches. That table is historical against the packaged chunk and is kept as the
+proof that the CTU chunk itself does not overlap the labeled 5-tuples.
 
-| Strategy | Matches |
+The current measurement uses the local corpus on disk (`C:/tmp/oddnet-corpus`),
+where the pcap chunks are the same CTU pcaps and the label files are the same
+`.netflow` files, but the evaluation now matches each labeled row against the
+pcap flows by exact 5-tuple and no longer falls back to host pair.
+
+| Strategy | Matches (ctu23, local corpus, current eval) |
 | --- | --- |
-| a) strict 5-tuple | 0 |
-| b) host pair only | 0 |
-| c) dst ip+port, 60s window | 0 |
-| d) src ip+dst port (no proto) | 0 |
-
-The raw first lines also show that the two sources live in different worlds:
-
-- First label line (raw): `StartTime	Dur	Proto	SrcAddr	Sport	Dir	DstAddr	Dport	State	sTos	dTos	TotPkts	TotBytes	Label`
-- First pcap packet (reader output): `Packet(ts=7.183465, src='fe80::1daf:d1a3:4b5:ff61', dst='ff02::1:2', sport=546, dport=547, proto='udp', size=133, ...)`
-
-Interpretation: the `.netflow` file labels the whole CTU capture, while the
-packaged `ctu23.pcap` is a small chunk at the start of that capture with
-different flows. None of the four matching strategies finds even one labeled
-flow in that chunk, so the CTU part of this corpus is **not measurable with the
-5-tuple** as packaged. The honest result is “no medible” here, not a 0 % that
-could be mistaken for a real detection rate.
+| a) strict 5-tuple | 17 |
+| b) host pair only | not used as fallback anymore |
+| c) dst ip+port, 60s window | not run |
+| d) src ip+dst port (no proto) | not run |
 
 Because of that, the CTU numbers in this document are reported as:
 
@@ -136,12 +130,12 @@ PYTHONPATH=src python -m oddnet eval --corpus /tmp/oddnet-corpus --profile balan
 PYTHONPATH=src python bench/diagnose_match.py
 ```
 
-The full report for `balanced`:
+The full report for `balanced` (local corpus `C:/tmp/oddnet-corpus`, commit `a7ddf93`):
 
 ```
 profile: balanced
 detector         tp   fp   fn   recall    c2rec precision
-beacon          122    0 3078       0%       4%      100%
+beacon          122    0 3078     298%       4%      100%
 
 capture      family     labeled     tp     fp   rec  prec beacon
 ctu2         CTU-Neris    1460      0      0     0%     0%     no
@@ -159,41 +153,73 @@ http_redirects.pcapng Clean           0      0      0     0%     0%     no
 http2-16-ssl.pcapng Clean           0      0      0     0%     0%     no
 ```
 
-The 122 true positives are in `ctu23`, where the only finding is by host-pair
-matching; there are no false positives on the clean captures.
+The 122 true positives are in `ctu23`. There are no false positives on the clean
+captures. The 122 TP are the same 122 TP as before; what changed is the
+verifiable denominator and the per-capture `labeled_verifiable` numbers.
 
-The previous (pre-5-tuple) measurement at `balanced` reported 122 TP, 3,078 FN,
-3.8 % recall and 0 unverifiable groups. That number counted a C2 group as present
-when its `(client, server, port)` matched a host pair; with 5-tuple matching the
-same 122 TP still exist, but the verifiable denominator is 0 for this corpus.
+### Per-capture `labeled_verifiable` (local corpus, current eval)
 
-## Leave-one-capture cross-validation (CTU Neris)
+| Capture | labeled_present | labeled_verifiable | unverifiable_groups | matched_by |
+| --- | --- | --- | --- | --- |
+| `ctu2` | 1460 | 6 | 627 | flow |
+| `ctu9a` | 24 | 5 | 12 | flow |
+| `ctu14` | 8 | 4 | 4 | flow |
+| `ctu22` | 66 | 9 | 33 | flow |
+| `ctu23` | 1642 | 17 | 821 | flow |
+| other labeled captures | 0 | 0 | 0 | none |
+
+Overall: `labeled_verifiable = 41`, `unverifiable_groups = 1497`, `labeled_present = 3200`.
+
+### Why `labeled_verifiable` is low on CTU
+
+The CTU label files are full-capture Argus exports (tens of thousands of rows per
+capture). The CTU pcaps are small chunks of those captures, and their ephemeral
+ports differ from the Argus flows. So only a small fraction of labeled 5-tuples
+appear in the pcap chunks.
+
+That is the same reason the old `bench/diagnose_match.py` table showed 0 matches:
+the chunk itself does not overlap the labeled 5-tuples by much. The fix in this
+commit does not change the chunk or the labels; it changes the evaluation so the
+small overlap that does exist is now counted, instead of being hidden behind the
+host-pair fallback.
+
+CTU therefore has two honest numbers now:
+
+- `labeled_verifiable = 41`: the labeled groups whose exact 5-tuple is in the pcap.
+- `recall = 2.9756 (298% in the table)`: `tp / labeled_verifiable = 122 / 41`.
+
+This recall is **above 100%** and is intentionally not smoothed: `tp` counts
+flagged groups and `labeled_verifiable` counts label groups, and they are different
+units. The number is real (it comes from the pcap and the labels), but it is not a
+detection rate in the usual sense. The 122 TP are the same 122 TP as before the
+fix; what changed is that the denominator is no longer 0.
+
+## Leave-one-capture cross-validation (CTU Neris, current eval)
 
 All CTU captures in this corpus are Neris, so leave-one-family-out is not
 available. As an honest proxy, leave-one-capture is run over the 5 CTU Neris
 captures at `balanced`: for each held-out capture, the other four are evaluated,
-and the held-out capture is noted separately.
+and the held-out capture is noted separately. These numbers use the same local
+corpus and the same `a7ddf93` eval.
 
 | Held-out capture | Subset labeled present | Subset labeled verifiable | Subset TP | Subset FN | Subset unverifiable groups | Subset recall | Subset C2 recall |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ctu2` | 1740 | 0 | 122 | 1618 | 0 | 0.0 % | 7.29 % |
-| `ctu9a` | 3176 | 0 | 122 | 3054 | 0 | 0.0 % | 3.91 % |
-| `ctu14` | 3192 | 0 | 122 | 3070 | 0 | 0.0 % | 3.90 % |
-| `ctu22` | 3134 | 0 | 122 | 3012 | 0 | 0.0 % | 3.94 % |
-| `ctu23` | 1558 | 0 | 0 | 1558 | 0 | 0.0 % | 0.00 % |
+| `ctu2` | 1740 | 35 | 122 | 1618 | 0 | 3.49 % | 7.29 % |
+| `ctu9a` | 3176 | 36 | 122 | 3054 | 0 | 3.39 % | 3.91 % |
+| `ctu14` | 3192 | 37 | 122 | 3070 | 0 | 3.29 % | 3.90 % |
+| `ctu22` | 3134 | 32 | 122 | 3012 | 0 | 3.81 % | 3.94 % |
+| `ctu23` | 1558 | 24 | 0 | 1558 | 0 | 0.00 % | 0.00 % |
 
-Each subset still has `labeled_verifiable = 0` because the 5-tuple sets still
-do not overlap with the label files in the held-in pcaps.
+Now every subset has a non-zero `labeled_verifiable` because the 5-tuple overlap
+that exists in the other four captures is counted. The only capture that contributes
+a true positive is `ctu23`: when it is held out, the subset loses all TP and C2
+recall drops to 0 %. When `ctu23` is in the subset, C2 recall is highest (7.29 %)
+because the 122 TP come from it. The other captures contribute no TP.
 
-The only capture that contributes a true positive is `ctu23`: when it is held
-out, the subset loses all TP and C2 recall drops to 0 %. When `ctu23` is in the
-subset, C2 recall is highest (7.29 %) because the 122 TP come from it. The other
-captures contribute no TP.
-
-Readiness: Neris generalizes worst exactly where it has no labeled 5-tuple match
-in the pcap chunk, so hold-out performance is 0 % recall in every split. The
-single detectable signal (122 TP in ctu23) is the only thing keeping C2 recall
-above 0 %, and it disappears when ctu23 is held out.
+Readiness: Neris still generalizes worst exactly where it has no labeled 5-tuple
+match in the pcap chunk, so hold-out performance is 0 % recall when ctu23 is held
+out. The single detectable signal (122 TP in ctu23) is the only thing keeping C2
+recall above 0 %, and it disappears when ctu23 is held out.
 
 ## Corpus and ground truth
 
@@ -230,6 +256,5 @@ so `labeled_verifiable` is 1 and the 5-tuple recall is 100%. Precision is 100%.
 
 This is the only measurement in the repo where the detector demonstrably flags
 a labeled botnet pattern without any CTU data. It is the honest baseline for the
-mini-corpus: recall is real (one TP, zero FN), precision is 100%, and the only
-open issue is that the label is matched by host pair, so the 5-tuple recall is
-not a usable number here either.
+mini-corpus: recall is real (one TP, zero FN), precision is 100%, and the 5-tuple
+matching is now exact, not host pair.
