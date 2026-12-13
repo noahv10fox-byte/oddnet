@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
 from collections import Counter
 from datetime import datetime, timezone
@@ -92,6 +93,144 @@ def format_table(analysis: Analysis, top: Optional[int] = None) -> str:
     return "\n".join(lines)
 
 
+def is_valid_address(address: object) -> bool:
+    """Return True when *address* is a valid IP address."""
+    if not isinstance(address, str) or not address:
+        return False
+    try:
+        ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return True
+
+
+def is_valid_port(port: object) -> bool:
+    """Return True when *port* is an integer in the valid TCP/UDP range."""
+    if isinstance(port, bool) or not isinstance(port, int):
+        return False
+    return 0 <= port <= 65535
+
+
+def _record_value(record: object, keys: tuple[str, ...], default: object = None) -> object:
+    if isinstance(record, dict):
+        for key in keys:
+            if key in record and record[key] is not None:
+                return record[key]
+        return default
+    if isinstance(record, (list, tuple)):
+        # Positional: (host, port, proto, bytes, packets, flows)
+        position = {
+            "host": 0,
+            "address": 0,
+            "ip": 0,
+            "destination": 0,
+            "dst": 0,
+            "port": 1,
+            "proto": 2,
+            "protocol": 2,
+            "bytes": 3,
+            "size": 3,
+            "length": 3,
+            "packets": 4,
+            "count": 4,
+            "flows": 5,
+        }
+        for key in keys:
+            if key in position:
+                idx = position[key]
+                if idx < len(record):
+                    return record[idx]
+    return default
+
+
+def summarize_ports(records: object) -> list[dict]:
+    """Normalize and aggregate port records.
+
+    Each record may be a mapping with ``host``/``address``/``ip``,
+    ``port``, ``proto``/``protocol``, ``bytes``, ``packets`` and ``flows``
+    keys, or a tuple ``(host, port)`` / ``(host, port, proto)`` /
+    ``(host, port, proto, bytes, packets, flows)``.  Empty captures, a single
+    packet, malformed addresses and out-of-range ports are handled: invalid
+    records are skipped.
+    """
+    buckets: dict[tuple[str, int, str], dict] = {}
+    if records is None:
+        records = []
+    if isinstance(records, (str, int, float, bool, dict, tuple, list)):
+        if not isinstance(records, list):
+            records = [records]
+    if not isinstance(records, list):
+        return []
+    for record in records:
+        host = _record_value(record, ("host", "address", "ip", "destination", "dst"), "")
+        port = _record_value(record, ("port",), None)
+        proto = _record_value(record, ("proto", "protocol"), "")
+        byte_count = _record_value(record, ("bytes", "size", "length"), 0)
+        packet_count = _record_value(record, ("packets", "count"), 1)
+        flow_count = _record_value(record, ("flows",), 0)
+
+        if host not in ("", None) and not is_valid_address(host):
+            continue
+        if not is_valid_port(port):
+            continue
+        host = "" if host is None else str(host)
+        proto = "" if proto is None else str(proto).lower()
+        try:
+            byte_count = int(byte_count)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            byte_count = 0
+        try:
+            packet_count = int(packet_count)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            packet_count = 0
+        try:
+            flow_count = int(flow_count)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            flow_count = 0
+
+        port_int = int(port)  # type: ignore[call-overload]
+        key = (host, port_int, proto)
+        bucket = buckets.get(key)
+        if bucket is None:
+            bucket = {"host": host, "port": port_int, "proto": proto, "packets": 0, "bytes": 0, "flows": 0}
+            buckets[key] = bucket
+        bucket["packets"] += packet_count  # type: ignore[operator]
+        bucket["bytes"] += byte_count  # type: ignore[operator]
+        bucket["flows"] += flow_count  # type: ignore[operator]
+
+    result = sorted(
+        buckets.values(), key=lambda item: (-item["bytes"], item["host"], item["port"], item["proto"])
+    )
+    return result
+
+
+def _port_summary(analysis: Analysis) -> list[dict]:
+    records: list = []
+    for packet in analysis.packets:
+        records.append(
+            {
+                "host": packet.dst,
+                "port": packet.dport,
+                "proto": packet.proto,
+                "bytes": packet.size,
+                "packets": 1,
+                "flows": 0,
+            }
+        )
+    for flow in analysis.flows.values():
+        records.append(
+            {
+                "host": flow.dst,
+                "port": flow.dport,
+                "proto": flow.proto,
+                "bytes": 0,
+                "packets": 0,
+                "flows": 1,
+            }
+        )
+    return summarize_ports(records)
+
+
 def _host_summary(analysis: Analysis) -> list:
     packets_by_host: Counter[str] = Counter()
     bytes_by_host: Counter[str] = Counter()
@@ -119,7 +258,7 @@ def to_dict(analysis: Analysis) -> dict:
     for finding in analysis.findings:
         counts[finding.confidence] += 1
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "tool": {"name": "oddnet", "version": __version__},
         "capture": {
             "packets": len(analysis.packets),
@@ -132,6 +271,7 @@ def to_dict(analysis: Analysis) -> dict:
         },
         "counts": counts,
         "hosts": _host_summary(analysis),
+        "ports": _port_summary(analysis),
         "findings": [finding.to_dict() for finding in analysis.findings],
     }
 

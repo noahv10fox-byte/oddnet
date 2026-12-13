@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.12.0] - 2026-12-13
+
+### Added
+
+- Per-port traffic summary (`ports`) in the JSON report, sorted by bytes.
+- `schema_version` 4 in JSON output.
+- `summarize_ports` helper for normalized port records.
+
 ## [0.11.0] - 2026-12-13
 
 ### Added
