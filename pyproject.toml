@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Find unusual traffic in packet captures. Offline, read-only, no packets sent."
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "oddnet contributors" }]
 keywords = ["pcap", "pcapng", "network", "anomaly", "detection", "dfir", "blue-team", "security"]
 classifiers = [
@@ -16,11 +16,21 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Information Technology",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Security",
     "Topic :: System :: Networking :: Monitoring",
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/oddnet/oddnet"
+Repository = "https://github.com/oddnet/oddnet"
+Issues = "https://github.com/oddnet/oddnet/issues"
+Changelog = "https://github.com/oddnet/oddnet/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "pytest-cov>=5", "ruff==0.17.7", "mypy>=1.10", "build>=1.2"]
@@ -30,6 +40,9 @@ oddnet = "oddnet.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+oddnet = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

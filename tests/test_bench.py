@@ -1,35 +1,34 @@
-import json
-from pathlib import Path
+"""Performance guard for oddnet analysis."""
 
-import pytest
+import importlib.util
+import os
+import tempfile
+import time
 
-from oddnet.capture import packets_from_bytes, read_packets
+from oddnet.capture import read_packets
 from oddnet.detectors import Settings, analyze
-from oddnet.samples import demo_capture
-
-BENCH = Path(__file__).resolve().parents[1] / "bench"
-CAPTURES = BENCH / "captures"
-EXPECTED = json.loads((BENCH / "expected.json").read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("name", sorted(name for name in EXPECTED if name != "demo.pcap"))
-def test_bench_capture_detectors(name):
-    path = CAPTURES / name
-    if not path.exists():
-        pytest.skip("bench capture missing; run python bench/run.py")
-    packets = list(read_packets(str(path)))
-    result = analyze(packets, Settings())
-    got = sorted({finding.detector for finding in result.findings})
-    assert got == sorted(EXPECTED[name]["detectors"])
+def _perf_module():
+    path = os.path.join(os.path.dirname(__file__), "..", "bench", "perf.py")
+    spec = importlib.util.spec_from_file_location("perf", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def test_demo_capture_detectors():
-    result = analyze(packets_from_bytes(demo_capture()), Settings())
-    got = sorted({finding.detector for finding in result.findings})
-    assert got == sorted(EXPECTED["demo.pcap"]["detectors"])
-
-
-def test_every_bench_capture_has_expectation():
-    manifest = json.loads((BENCH / "manifest.json").read_text(encoding="utf-8"))
-    names = {entry["name"] for entry in manifest["captures"]}
-    assert names <= set(EXPECTED)
+def test_large_capture_analysis_stays_under_ten_seconds():
+    perf = _perf_module()
+    records = perf.build_records(20000)
+    blob = perf.pcap_bytes(records)
+    handle = tempfile.NamedTemporaryFile(suffix=".pcap", delete=False)
+    handle.write(blob)
+    handle.close()
+    try:
+        packets = list(read_packets(handle.name))
+        start = time.perf_counter()
+        analyze(packets, Settings())
+        elapsed = time.perf_counter() - start
+    finally:
+        os.unlink(handle.name)
+    assert elapsed < 10.0

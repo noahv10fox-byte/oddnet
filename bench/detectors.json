@@ -13,6 +13,8 @@
   "http-anomaly": "demo.pcap",
   "tls-anomaly": "fix-ssl.pcap",
   "beacon": "demo.pcap",
+  "tcp-estab-repeat": "demo.pcap",
+  "tcp-attempt-repeat": "demo.pcap",
   "volume-outlier": "demo.pcap",
   "icmp-tunnel": "demo.pcap"
 }

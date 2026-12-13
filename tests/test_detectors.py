@@ -1,7 +1,16 @@
 from oddnet import dns
 from oddnet.capture import packets_from_bytes
 from oddnet.detectors import Settings, analyze, tls_sni
-from oddnet.samples import clean_capture, demo_capture, dns_response, tls_client_hello
+from oddnet.samples import (
+    clean_capture,
+    demo_capture,
+    dns_response,
+    frame,
+    ipv4,
+    pcap_bytes,
+    tcp,
+    tls_client_hello,
+)
 
 
 def _run(blob: bytes, **kwargs):
@@ -23,6 +32,8 @@ EXPECTED = {
     "http-anomaly",
     "tls-anomaly",
     "beacon",
+    "tcp-estab-repeat",
+    "tcp-attempt-repeat",
     "volume-outlier",
     "icmp-tunnel",
 }
@@ -35,6 +46,82 @@ def test_demo_triggers_every_detector():
 
 def test_clean_capture_has_no_findings():
     assert _run(clean_capture()).findings == []
+
+
+def _small_tcp_flows(count: int) -> bytes:
+    records = []
+    for index in range(count):
+        sport = 50000 + index
+        ts = 1700000000.0 + index * 2
+        records.append((ts, frame(ipv4("10.0.0.5", "93.184.216.34", 6, tcp(sport, 80, 0x02)))))
+        records.append(
+            (
+                ts + 0.01,
+                frame(ipv4("93.184.216.34", "10.0.0.5", 6, tcp(80, sport, 0x12, seq=2000, ack=1001))),
+            )
+        )
+        records.append(
+            (
+                ts + 0.02,
+                frame(ipv4("10.0.0.5", "93.184.216.34", 6, tcp(sport, 80, 0x18, b"x" * 40))),
+            )
+        )
+    return pcap_bytes(records)
+
+
+def test_tcp_estab_repeat_flags_many_small_flows():
+    findings = [
+        finding for finding in _run(_small_tcp_flows(12)).findings if finding.detector == "tcp-estab-repeat"
+    ]
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.dst == "93.184.216.34"
+    assert finding.dport == 80
+    assert finding.evidence["connections"] == 12
+    assert finding.evidence["distinct_ports"] == 12
+
+
+def test_tcp_estab_repeat_needs_enough_flows():
+    findings = [
+        finding for finding in _run(_small_tcp_flows(5)).findings if finding.detector == "tcp-estab-repeat"
+    ]
+    assert findings == []
+
+
+def _failed_tcp_attempts(count: int) -> bytes:
+    records = []
+    for index in range(count):
+        records.append(
+            (
+                1700000000.0 + index,
+                frame(ipv4("10.0.0.5", "93.184.216.34", 6, tcp(50000 + index, 13606, 0x02))),
+            )
+        )
+    return pcap_bytes(records)
+
+
+def test_tcp_attempt_repeat_flags_many_failed_attempts():
+    findings = [
+        finding
+        for finding in _run(_failed_tcp_attempts(12)).findings
+        if finding.detector == "tcp-attempt-repeat"
+    ]
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.dst == "93.184.216.34"
+    assert finding.dport == 13606
+    assert finding.evidence["attempts"] == 12
+    assert finding.evidence["distinct_ports"] == 12
+    assert finding.evidence["max_in_window"] == 12
+
+
+def test_tcp_attempt_repeat_needs_enough_attempts():
+    findings = [
+        finding
+        for finding in _run(_failed_tcp_attempts(5)).findings
+        if finding.detector == "tcp-attempt-repeat"
+    ]
+    assert findings == []
 
 
 def test_dns_tunnel_evidence():

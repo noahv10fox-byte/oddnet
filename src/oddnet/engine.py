@@ -24,6 +24,8 @@ from .detectors import (
     _http_anomalies,
     _port_mismatch,
     _suspicious_ports,
+    _tcp_attempt_repeat,
+    _tcp_estab_repeat,
     _tls_anomalies,
 )
 from .flows import Flow, is_internal
@@ -268,10 +270,12 @@ class StreamingAnalyzer:
 
     # -- finish ---------------------------------------------------------
     def finish(self) -> List[Finding]:
+        repeat = _tcp_estab_repeat(dict(self.flows), self.settings)
+        attempts = _tcp_attempt_repeat(dict(self.flows), self.settings)
         while self.flows:
             _key, flow = self.flows.popitem(last=False)
             self._flush(flow)
-        findings = list(self.findings)
+        findings = list(self.findings) + repeat + attempts
         findings += self._volume_findings()
         findings += self._dns_findings()
         findings += self._event_findings()

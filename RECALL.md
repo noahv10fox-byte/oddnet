@@ -1,5 +1,125 @@
 # Recall on real malware traffic
 
+## Current measurement (2026-12-11, round 2)
+
+This section is the current CTU measurement. The sections below are earlier
+measurements kept for history; where they disagree, this section is correct.
+
+Corpus: five CTU Neris captures, built from `mcfp.felk.cvut.cz` with
+`bench/corpus.py` (`ctu2`, `ctu9a`, `ctu14`, `ctu22`, `ctu23`). The label files
+hold 8,939 botnet rows and 1,902 distinct botnet 5-tuples. After exact 5-tuple
+matching, 3,200 TCP labeled flows are present in the pcap chunks. The main
+recall unit counts both directions of a TCP connection, as the evaluator did
+before this change. The 5-tuple table below shows the same run with one row per
+labeled 5-tuple.
+
+```sh
+PYTHONPATH=src python -m oddnet eval --corpus /tmp/oddnet-corpus --profile balanced
+```
+
+| Measurement | TP | FP | FN | Present | Recall | C2 recall | Precision |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline (`93c8348`, beacon only) | 122 | 0 | 3,078 | 3,200 | 3.81 % | 3.90 % | 100 % |
+| Round 1 (`tcp-estab-repeat`) | 2,790 | 0 | 410 | 3,200 | 87.19 % | 89.08 % | 100 % |
+| Round 2 (+ `tcp-attempt-repeat`, lower thresholds) | 3,092 | 0 | 108 | 3,200 | 96.62 % | 99.0 % | 100 % |
+
+Round 2 detector counts: `tcp-estab-repeat` fires 12 times (ctu2 2, ctu9a 1,
+ctu22 1, ctu23 8); `tcp-attempt-repeat` fires 3 times (ctu2). Every group maps
+to a labeled group, so both add 0 false positives to the CTU run.
+
+### Why the thresholds changed
+
+The round-1 rule required 10 completed flows, 8 ports, and at most 2,000 bytes
+for both directions. That rule missed ctu9a and ctu22 for two different reasons:
+
+- ctu9a: 7 completed flows to `94.127.78.125:80`. The client requests are small,
+  but the server sends 4 KB to 160 KB per flow, so the two-direction byte sum
+  excluded all 7.
+- ctu22: 13 completed flows to `194.71.107.27:443`. Nine flows exceed 2,000
+  bytes in both directions, but the client side stays small.
+- ctu14: four destinations with one flow each. No repetition threshold can catch
+  them without flagging single connections.
+
+The size test now uses the client bytes only (at most 2,000), and the
+count/port minimum is 6. The clean synthetic capture has 5 connections to one
+host, so 6 is the lowest safe value. On the public clean captures and the
+mini-corpus this setting adds 0 findings. It adds ctu9a (7 flows) and ctu22
+(13 flows) and four more groups in ctu23.
+
+The attempt rule needs 10 failed handshakes to one external `dst:dport` from at
+least 5 ports in a 12-hour window. The three ctu2 groups (99, 60 and 47 attempts
+to port 13606) are spread over about 3.5 days: a 1-hour window catches none, and
+12 hours is the tightest window that catches all three. A 24-hour window with
+20 attempts catches only 159 of the 206.
+
+### Per-label false negatives
+
+The table is printed by `oddnet eval` from the same present-flow map that feeds
+`tp` and `fn`, so each column adds up to the total. Round 1 is the previous
+commit; round 2 is this one.
+
+| Label | Present | Round 1 TP | Round 1 FN | Round 2 TP | Round 2 FN |
+| --- | --- | --- | --- | --- | --- |
+| `flow=From-Botnet-V2-TCP-Established` | 1,642 | 1,538 | 104 | 1,594 | 48 |
+| `flow=From-Botnet-V1-TCP-Established` | 1,352 | 1,252 | 100 | 1,292 | 60 |
+| `flow=From-Botnet-V1-TCP-Attempt` | 206 | 0 | 206 | 206 | 0 |
+| **total** | **3,200** | **2,790** | **410** | **3,092** | **108** |
+
+### One row per 5-tuple
+
+The evaluator keeps the old count and adds a second table. The old count treats
+each direction of a TCP connection as a present labeled flow. The 5-tuple table
+counts the two directions once. Both numbers come from the same run:
+
+| Capture | 5-tuples present | TP | FN | Recall |
+| --- | --- | --- | --- | --- |
+| `ctu2` | 833 | 832 | 1 | 100 % |
+| `ctu9a` | 12 | 7 | 5 | 58 % |
+| `ctu14` | 4 | 0 | 4 | 0 % |
+| `ctu22` | 33 | 13 | 20 | 39 % |
+| `ctu23` | 821 | 797 | 24 | 97 % |
+| **total** | **1,703** | **1,649** | **54** | **96.83 %** |
+
+The old unit reports 3,200 present and 3,092 TP. The 5-tuple unit reports 1,703
+present and 1,649 TP. The difference is the reverse direction of each
+connection, not a change in detection.
+
+### Label normalization
+
+The CTU label file contains the typo `flow=From-Botnet-V1-UDP-Establishedd`
+with a stray trailing `d`. `read_labels()` now folds that text into
+`flow=From-Botnet-V1-UDP-Established`, so a file that mixes both forms counts
+one label, not two. In the downloaded corpus the typo is the only surface form:
+it has 2,012 rows. A test writes both forms and asserts that both read back as
+the same label. The typo is a UDP label and the three recall detectors are TCP,
+so it does not appear in the TCP table above and does not change the TCP
+recall number.
+
+### Mini-corpus and clean captures
+
+`PYTHONPATH=src python -m oddnet eval --corpus tests/fixtures --profile balanced`
+still gives TP 1, FP 0, FN 0, recall 100 %, precision 100 %. The public clean
+captures in `bench/` still produce 0 findings for `strict`, `balanced` and
+`sensitive`.
+
+### Pending
+
+- 108 FN remain in the old unit (54 in the 5-tuple unit): 60
+  `...TCP-Established` V1 flows and 48 V2 flows. `...TCP-Attempt` is at 0 FN.
+- Why they remain: ctu14 has four destinations with one flow each; ctu9a has
+  five 5-tuples in groups of 1-2 flows; ctu22 has twenty 5-tuples in groups of
+  1-5 flows; ctu2 has one 5-tuple whose client request is over 2,000 bytes;
+  ctu23 has twenty-four 5-tuples in groups below 6 flows or with large client
+  requests. Lowering the count to 5 would flag the clean synthetic capture,
+  which has exactly 5 connections to one host.
+- UDP labels are not measured. Both recall detectors are TCP-only, so the
+  2,012 `...UDP-Established` rows and 3,742 `...UDP-Attempt` rows stay out of
+  the denominator. A UDP detector is needed before those labels can be scored.
+- The thresholds were selected on this corpus. A second corpus is needed to show
+  that the pattern generalizes.
+
+## Earlier measurements (history)
+
 This file records what `oddnet` 0.1.0 measures on public captures with known
 malware. The captures and label files are not committed. Build the corpus and
 repeat every number with:

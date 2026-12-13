@@ -27,6 +27,9 @@ from .config import settings_for
 from .detectors import Settings, analyze, beacon_candidates
 from .flows import build_flows
 
+# Detectors that can claim a labeled flow in the recall measurement.
+RECALL_DETECTORS = ("beacon", "tcp-estab-repeat", "tcp-attempt-repeat")
+
 
 @dataclass
 class LabelFlow:
@@ -73,7 +76,7 @@ def read_labels(path: Path) -> List[LabelFlow]:
                     sport=sport,
                     dst=dst.strip(),
                     dport=dport,
-                    label=label.strip(),
+                    label=normalize_label(label),
                     packets=packets,
                     bytes=bytes_,
                 )
@@ -81,6 +84,19 @@ def read_labels(path: Path) -> List[LabelFlow]:
         except (ValueError, TypeError):
             continue
     return rows
+
+
+def normalize_label(label: str) -> str:
+    """Fold known label typos to one canonical text.
+
+    The CTU export contains ``flow=From-Botnet-V1-UDP-Establishedd`` with a
+    stray trailing ``d``. Both forms name the same label, so reports must
+    count them together.
+    """
+    text = label.strip()
+    if text.endswith("UDP-Establishedd"):
+        return text[:-1]
+    return text
 
 
 def is_botnet(label: str) -> bool:
@@ -132,7 +148,7 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
     flagged = {
         (finding.src, finding.dst, finding.dport): finding
         for finding in analysis.findings
-        if finding.detector == "beacon"
+        if finding.detector in RECALL_DETECTORS
     }
 
     counts: Dict[tuple, int] = {}
@@ -152,6 +168,10 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
     labeled_verifiable = 0
     unverifiable_groups = 0
     hit_groups = set()
+    by_label: Dict[str, dict] = {}
+    unique_seen: Dict[tuple, bool] = {}
+    unique_present = 0
+    unique_tp = 0
     for key, label in present.items():
         flow = flows[key]
         if flow.proto != "tcp":
@@ -160,9 +180,24 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
         group = (flow.src, flow.dst, flow.dport)
         reverse = (flow.dst, flow.src, flow.sport)
         hit = group in flagged or reverse in flagged
+        fk = flow_key(flow.proto, flow.src, flow.sport, flow.dst, flow.dport)
+        previous = unique_seen.get(fk)
+        if previous is None:
+            unique_present += 1
+            unique_seen[fk] = hit
+            if hit:
+                unique_tp += 1
+        elif hit and not previous:
+            unique_seen[fk] = True
+            unique_tp += 1
+        stats = by_label.setdefault(label.label, {"present": 0, "tp": 0, "fn": 0})
+        stats["present"] += 1
         if hit:
             true_positive += 1
             hit_groups.add(group if group in flagged else reverse)
+            stats["tp"] += 1
+        else:
+            stats["fn"] += 1
         is_c2 = frozenset((flow.src, flow.dst)) in c2_pairs
         if is_c2:
             c2_flows += 1
@@ -188,8 +223,9 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
 
     # Only labeled flows whose group matches a label group are verifiable.
     # A group can be verifiable from more than one label row; count groups, not rows.
-    present_groups = {(flows[k].src, flows[k].dst, flows[k].dport) for k in present if flows[k].proto == "tcp"}
-    verifiable_groups = present_groups & label_groups
+    present_groups = {
+        (flows[k].src, flows[k].dst, flows[k].dport) for k in present if flows[k].proto == "tcp"
+    }
     unverifiable_groups = len(present_groups - label_groups)
     group_tp = len(hit_groups)
     flow_keys_present = {flow_key(f.proto, f.src, f.sport, f.dst, f.dport) for f in flows.values()}
@@ -210,8 +246,12 @@ def _capture_metrics(packets: Sequence[Packet], labels: Sequence[LabelFlow], set
         "c2_tp": c2_hits,
         "fp": len(flagged) - group_tp,
         "flagged": len(flagged),
+        "unique_present": unique_present,
+        "unique_tp": unique_tp,
+        "unique_fn": unique_present - unique_tp,
+        "by_label": by_label,
         "rows": rows,
-        "beacon_present": bool(flagged),
+        "recall_present": bool(flagged),
         "dns_tunnel": any(f.detector == "dns-tunnel" for f in analysis.findings),
         "findings": analysis,
     }
@@ -253,6 +293,17 @@ def evaluate_corpus(corpus: Path, profile: str) -> dict:
     totals["fn"] = totals["labeled_present"] - totals["tp"]
     totals["labeled_verifiable"] = totals["labeled_present"]
     totals["recall"] = _ratio(totals["tp"], totals["labeled_verifiable"])
+    by_label: Dict[str, dict] = {}
+    for item in results:
+        for label, stats in item.get("by_label", {}).items():
+            merged = by_label.setdefault(label, {"present": 0, "tp": 0, "fn": 0})
+            for field in ("present", "tp", "fn"):
+                merged[field] += stats.get(field, 0)
+    totals["by_label"] = by_label
+    totals["unique_present"] = sum(item["unique_present"] for item in results)
+    totals["unique_tp"] = sum(item["unique_tp"] for item in results)
+    totals["unique_fn"] = totals["unique_present"] - totals["unique_tp"]
+    totals["unique_recall"] = _ratio(totals["unique_tp"], totals["unique_present"])
     totals["c2_present"] = sum(item["c2_present"] for item in results)
     totals["c2_tp"] = sum(item["c2_tp"] for item in results)
     totals["c2_recall"] = _ratio(totals["c2_tp"], totals["c2_present"])
@@ -357,7 +408,7 @@ def format_eval(result: dict) -> str:
         "%-14s %4s %4s %4s %8s %8s %9s" % ("detector", "tp", "fp", "fn", "recall", "c2rec", "precision"),
         "%-14s %4d %4d %4d %7.0f%% %7.0f%% %8.0f%%"
         % (
-            "beacon",
+            "combined",
             totals["tp"],
             totals["fp"],
             totals["fn"],
@@ -375,7 +426,7 @@ def format_eval(result: dict) -> str:
     lines.append("")
     lines.append(
         "%-12s %-10s %6s %6s %6s %5s %5s %6s"
-        % ("capture", "family", "labeled", "tp", "fp", "rec", "prec", "beacon")
+        % ("capture", "family", "labeled", "tp", "fp", "rec", "prec", "recall")
     )
     for item in result["captures"]:
         lines.append(
@@ -388,9 +439,41 @@ def format_eval(result: dict) -> str:
                 item["fp"],
                 100 * _ratio(item["tp"], item["labeled_verifiable"]),
                 100 * _ratio(item["tp"], item["tp"] + item["fp"]),
-                "yes" if item["beacon_present"] else "no",
+                "yes" if item["recall_present"] else "no",
             )
         )
+    lines.append("")
+    lines.append("5-tuple unit (both directions of a connection counted once)")
+    lines.append("%-12s %6s %6s %6s %5s" % ("capture", "present", "tp", "fn", "rec"))
+    for item in result["captures"]:
+        lines.append(
+            "%-12s %6d %6d %6d %4.0f%%"
+            % (
+                item["name"],
+                item["unique_present"],
+                item["unique_tp"],
+                item["unique_fn"],
+                100 * _ratio(item["unique_tp"], item["unique_present"]),
+            )
+        )
+    lines.append(
+        "%-12s %6d %6d %6d %4.0f%%"
+        % (
+            "total",
+            totals["unique_present"],
+            totals["unique_tp"],
+            totals["unique_fn"],
+            100 * totals["unique_recall"],
+        )
+    )
+    by_label = totals.get("by_label") or {}
+    if by_label:
+        lines.append("")
+        lines.append("%-50s %6s %6s %6s" % ("label", "present", "tp", "fn"))
+        for label in sorted(by_label, key=lambda name: (-by_label[name]["present"], name)):
+            stats = by_label[label]
+            lines.append("%-50s %6d %6d %6d" % (label, stats["present"], stats["tp"], stats["fn"]))
+        lines.append("%-50s %6d %6d %6d" % ("total", totals["labeled_present"], totals["tp"], totals["fn"]))
     return "\n".join(lines)
 
 

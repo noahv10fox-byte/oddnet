@@ -37,6 +37,8 @@ EXPECTED_DETECTORS = {
     "http-anomaly",
     "tls-anomaly",
     "beacon",
+    "tcp-estab-repeat",
+    "tcp-attempt-repeat",
     "volume-outlier",
     "icmp-tunnel",
 }

@@ -30,6 +30,8 @@ packets. Every run is repeatable: the same file gives the same report.
 | `http-anomaly` | Executable download, scripted client, request to a bare IP | 45-70 |
 | `tls-anomaly` | ClientHello without SNI, SNI that is an IP address or random text | 55-65 |
 | `beacon` | Regular TCP connections to one destination (low jitter) | 55-70 |
+| `tcp-estab-repeat` | Many small completed TCP flows to one external host | 60 |
+| `tcp-attempt-repeat` | Many failed TCP handshakes to one external host | 60 |
 | `volume-outlier` | A flow far larger than the host baseline or the median | 55-95 |
 | `icmp-tunnel` | Many large ICMP packets to one destination | 60-90 |
 
@@ -49,7 +51,7 @@ payloads. It cannot see:
 
 ## What an empty report means
 
-An empty report means **nothing matched these 16 checks**. It does **not**
+An empty report means **nothing matched these 18 checks**. It does **not**
 mean the capture is clean.
 
 ```text
@@ -118,6 +120,34 @@ oddnet selftest
 oddnet demo --out suspicious.pcap && oddnet analyze suspicious.pcap
 ```
 
+## Ejemplo real
+
+This is the text output for the CTU Botnet-2 capture (`ctu2.pcap`) from the
+local corpus in [RECALL.md](RECALL.md). The command was:
+
+```sh
+oddnet analyze /tmp/oddnet-corpus/ctu2.pcap --top 5 --fail-on none
+```
+
+```text
+packets: 18522  flows: 1526  data: 2979.8 KB  window: 1970-01-01 00:00:06Z -> 1970-01-04 19:14:50Z
+findings: 10 (high 1, medium 9, low 0)
+
+SCORE  CONF    DETECTOR          FLOW                                         EVIDENCE
+-----  ------  ----------------  -------------------------------------------  -----------------------------------------------
+90     high    volume-outlier    fe80::6dd3:1409:3456:8562 -> ff02::1:2:547   bytes=711480, packets=5390, reference_bytes=473
+70     medium  dns-unusual-port  10.0.2.16 -> 224.0.0.252:5355                port=5355, queries=4, qname=wpad
+70     medium  dns-unusual-port  fe80::6dd3:1409:3456:8562 -> ff02::1:3:5355  port=5355, queries=4, qname=wpad
+62     medium  icmp-tunnel       111.242.171.190 -> 10.0.2.16                packets=29, avg_payload=186
+60     medium  arp-flood         08:00:27:5b:df:e1 -> broadcast               arp=268, total_arp=533, gratuitous=0
+
+showing 5 of 10 findings
+```
+
+The capture also has two `tcp-estab-repeat` findings and three
+`tcp-attempt-repeat` findings. They are below the top 5. The full run is in
+[RECALL.md](RECALL.md).
+
 ### Streaming
 
 `--stream` reads one packet at a time and keeps per-flow state only. After
@@ -159,9 +189,9 @@ All thresholds live in `src/oddnet/config.py`. `balanced` is the default.
 
 False positives are measured on the five clean Wireshark captures in
 `bench/captures`; `tests/test_profiles.py` fails if a profile drifts. Real
-malware recall is in [RECALL.md](RECALL.md): on labelled CTU flows `beacon`
-reaches 3.8 % flow-level recall at `balanced` and 4.3 % at `sensitive`, and
-`dns-tunnel` finds 2 of 2 tunnels.
+malware recall is in [RECALL.md](RECALL.md): on labelled CTU flows the TCP
+repeat detectors reach 96.62 % flow-level recall at `balanced` with 100 %
+precision, and `dns-tunnel` finds 2 of 2 tunnels.
 
 ### Incomplete flows
 
@@ -176,6 +206,35 @@ in the evidence. A gap never hides a finding silently; it only lowers it.
 - `--json` writes a machine-readable report with evidence and a stable
   fingerprint per finding.
 - `--markdown` writes a table for a ticket or a pull request.
+
+Example JSON (truncated):
+
+```json
+{
+  "tool": { "name": "oddnet", "version": "0.1.0" },
+  "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
+  "counts": { "high": 3, "medium": 15, "low": 0 },
+  "findings": [
+    {
+      "detector": "dns-tunnel",
+      "title": "DNS traffic that looks like a tunnel",
+      "score": 90,
+      "confidence": "high",
+      "fingerprint": "...",
+      "src": "10.0.0.12",
+      "dst": "example.net",
+      "sport": 0,
+      "dport": 53,
+      "proto": "udp",
+      "evidence": { "base_domain": "example.net", "queries": 14 },
+      "tags": ["T1071.004", "T1048.003"],
+      "first_seen": 0.0,
+      "last_seen": 0.0,
+      "flow_incomplete": false
+    }
+  ]
+}
+```
 
 Exit codes:
 
@@ -210,9 +269,10 @@ Results and known false positives are in [PRECISION.md](PRECISION.md).
 python bench/perf.py --packets 100000
 ```
 
-On a Windows 11 machine with Python 3.10, a 19.2 MB synthetic capture with
-100,000 packets took 2.14 s in total: 8.9 MB/s, with 3.7 MB of peak Python
-allocations. Real captures with many streams are slower per byte.
+On a Windows 11 machine with Python 3.10, a 9.6 MB synthetic capture with
+50,000 packets took 7.04 s in total (0.56 s read, 6.48 s analyze): 1.4 MB/s,
+with 2.9 MB of peak Python allocations. Real captures with many streams are
+slower per byte.
 
 `--max-packets` defaults to 1,000,000. When the limit is reached the tool
 stops and prints a warning on stderr, so a huge file cannot eat all RAM
@@ -231,6 +291,25 @@ without notice.
 - **Base domains use a short public-suffix list**, so some domains group
   incorrectly.
 - **Unusual link types are skipped**; Ethernet and raw IP are supported.
+
+### What the CTU run misses
+
+The final CTU run leaves 108 false negatives in the two-direction unit (54 in
+the 5-tuple unit). They are not random:
+
+- **Single flows.** `ctu14` has four destinations with one flow each. A
+  repetition rule cannot flag one connection without flagging normal traffic.
+- **Small groups, including large downloads.** `ctu9a`, `ctu22` and `ctu23`
+  have groups of 1 to 5 flows. Some carry 4 KB to 160 KB from the server; the
+  detector measures the client request, so the download size is not the
+  blocker. The blocker is the minimum of 6 flows. The clean synthetic capture
+  has exactly 5 connections to one host, so lowering the minimum would add a
+  false positive.
+- **Large client requests.** One `ctu2` flow sends more than 2,000 bytes from
+  the client, over the small-request limit.
+
+UDP labels are not measured. Both recall detectors are TCP-only, so the
+`...UDP-Established` and `...UDP-Attempt` rows stay out of the denominator.
 
 ## Development
 

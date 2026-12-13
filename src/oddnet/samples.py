@@ -263,6 +263,14 @@ def demo_records() -> List[Tuple[float, bytes]]:
             (start + 2 + port * 0.01, frame(ipv4("10.0.0.66", "10.0.0.5", 6, tcp(45000, port, 0x02))))
         )
 
+    for index in range(12):
+        records.append(
+            (
+                start + 30 + index,
+                frame(ipv4("10.0.0.60", "8.8.8.8", 6, tcp(52000 + index, 13606, 0x02))),
+            )
+        )
+
     records.append(
         (
             start + 3.0,

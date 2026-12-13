@@ -36,6 +36,8 @@ DETECTOR_NAMES = (
     "http-anomaly",
     "tls-anomaly",
     "beacon",
+    "tcp-estab-repeat",
+    "tcp-attempt-repeat",
     "volume-outlier",
     "icmp-tunnel",
 )
@@ -114,6 +116,14 @@ class Settings:
     beacon_min_events: int = 10
     beacon_cv: float = 0.2
     beacon_min_interval: float = 5.0
+    tcp_estab_repeat_min_flows: int = 6
+    tcp_estab_repeat_min_ports: int = 6
+    tcp_estab_repeat_max_client_bytes: int = 2_000
+    tcp_estab_repeat_max_sources: int = 3
+    tcp_attempt_repeat_min_attempts: int = 10
+    tcp_attempt_repeat_min_ports: int = 5
+    tcp_attempt_repeat_window: float = 43_200.0
+    tcp_attempt_repeat_max_sources: int = 3
 
 
 @dataclass
@@ -212,6 +222,8 @@ def analyze(
     findings += _http_anomalies(flows, settings)
     findings += _tls_anomalies(flows, settings)
     findings += _beacon(packet_list, settings, baseline)
+    findings += _tcp_estab_repeat(flows, settings)
+    findings += _tcp_attempt_repeat(flows, settings)
     findings += _volume_outlier(flows, settings, baseline)
     findings += _icmp_tunnel(packet_list, settings)
 
@@ -955,6 +967,131 @@ def _beacon(
                 tags=["T1071", "T1573"],
                 first_seen=candidate["first_seen"],
                 last_seen=candidate["last_seen"],
+            )
+        )
+    return findings
+
+
+def _tcp_estab_repeat(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    """Many small completed TCP flows to one external host from many ports.
+
+    A bot that checks in over HTTP or HTTPS often opens a new short connection
+    to the same server for every check-in. A normal browser reuses connections
+    or contacts many different servers, so this pattern is a useful signal for
+    the From-Botnet TCP-Established flows in the CTU corpus.
+    """
+    groups: Dict[Tuple[str, str, int], List[Flow]] = defaultdict(list)
+    dest_sources: Dict[str, set] = defaultdict(set)
+    for flow in flows.values():
+        if flow.proto != "tcp":
+            continue
+        if not is_internal(flow.src) or is_internal(flow.dst):
+            continue
+        if not flow.tcp_flags & TH_SYN or not flow.tcp_flags & TH_ACK:
+            continue
+        reverse = flows.get((flow.dst, flow.src, flow.dport, flow.sport, "tcp"))
+        if reverse is None:
+            continue
+        if not reverse.tcp_flags & TH_SYN or not reverse.tcp_flags & TH_ACK:
+            continue
+        if flow.bytes > settings.tcp_estab_repeat_max_client_bytes:
+            continue
+        groups[(flow.src, flow.dst, flow.dport)].append(flow)
+        dest_sources[flow.dst].add(flow.src)
+
+    findings = []
+    for (src, dst, dport), items in groups.items():
+        ports = {flow.sport for flow in items}
+        if len(items) < settings.tcp_estab_repeat_min_flows:
+            continue
+        if len(ports) < settings.tcp_estab_repeat_min_ports:
+            continue
+        if len(dest_sources[dst]) > settings.tcp_estab_repeat_max_sources:
+            continue
+        total_bytes = sum(flow.bytes for flow in items)
+        first = min(flow.first_seen for flow in items)
+        last = max(flow.last_seen for flow in items)
+        findings.append(
+            Finding(
+                detector="tcp-estab-repeat",
+                title="Many small completed TCP flows to one external host",
+                score=60,
+                src=src,
+                dst=dst,
+                dport=dport,
+                proto="tcp",
+                evidence={
+                    "connections": len(items),
+                    "distinct_ports": len(ports),
+                    "avg_client_bytes": int(total_bytes / len(items)),
+                    "max_client_bytes": settings.tcp_estab_repeat_max_client_bytes,
+                    "internal_sources_for_dst": len(dest_sources[dst]),
+                },
+                tags=["T1071", "T1571"],
+                first_seen=first,
+                last_seen=last,
+            )
+        )
+    return findings
+
+
+def _tcp_attempt_repeat(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    """Repeated failed TCP connection attempts to one external host.
+
+    A bot that cannot finish the handshake often retries the same service from
+    a new source port. A few failed attempts are normal; many attempts from
+    several ports in one window are not.
+    """
+    groups: Dict[Tuple[str, str, int], List[Flow]] = defaultdict(list)
+    dest_sources: Dict[str, set] = defaultdict(set)
+    for flow in flows.values():
+        if flow.proto != "tcp":
+            continue
+        if not is_internal(flow.src) or is_internal(flow.dst):
+            continue
+        if not flow.tcp_flags & TH_SYN or flow.tcp_flags & TH_ACK:
+            continue
+        reverse = flows.get((flow.dst, flow.src, flow.dport, flow.sport, "tcp"))
+        if reverse is not None and reverse.tcp_flags & TH_SYN and reverse.tcp_flags & TH_ACK:
+            continue
+        groups[(flow.src, flow.dst, flow.dport)].append(flow)
+        dest_sources[flow.dst].add(flow.src)
+
+    findings = []
+    for (src, dst, dport), items in groups.items():
+        ports = {flow.sport for flow in items}
+        if len(ports) < settings.tcp_attempt_repeat_min_ports:
+            continue
+        if len(dest_sources[dst]) > settings.tcp_attempt_repeat_max_sources:
+            continue
+        stamps = sorted(flow.first_seen for flow in items)
+        best = 0
+        start = 0
+        for index, stamp in enumerate(stamps):
+            while stamps[start] < stamp - settings.tcp_attempt_repeat_window:
+                start += 1
+            best = max(best, index - start + 1)
+        if best < settings.tcp_attempt_repeat_min_attempts:
+            continue
+        findings.append(
+            Finding(
+                detector="tcp-attempt-repeat",
+                title="Repeated failed TCP connection attempts to one external host",
+                score=60,
+                src=src,
+                dst=dst,
+                dport=dport,
+                proto="tcp",
+                evidence={
+                    "attempts": len(items),
+                    "distinct_ports": len(ports),
+                    "max_in_window": best,
+                    "window_seconds": int(settings.tcp_attempt_repeat_window),
+                    "internal_sources_for_dst": len(dest_sources[dst]),
+                },
+                tags=["T1046"],
+                first_seen=stamps[0],
+                last_seen=stamps[-1],
             )
         )
     return findings
