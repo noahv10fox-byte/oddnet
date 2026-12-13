@@ -311,6 +311,17 @@ the 5-tuple unit). They are not random:
 UDP labels are not measured. Both recall detectors are TCP-only, so the
 `...UDP-Established` and `...UDP-Attempt` rows stay out of the denominator.
 
+## Publicar una version
+
+1. Sube `version` en `pyproject.toml` y `src/oddnet/__init__.py` (y el CHANGELOG).
+2. Commit: `git commit -am "Release vX.Y.Z"`.
+3. Tag: `git tag vX.Y.Z`.
+4. Push del tag: `git push origin vX.Y.Z`.
+
+El workflow `.github/workflows/release.yml` se dispara con el tag, comprueba que la
+version del tag coincide con la de `pyproject.toml`, construye wheel y sdist con
+`python -m build` y los sube a la release con `GITHUB_TOKEN`.
+
 ## Development
 
 ```sh
