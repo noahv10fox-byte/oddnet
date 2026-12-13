@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0] - 2026-12-13
+
+### Added
+
+- Reading of pcapng captures (Section Header, Interface Description and
+  Enhanced Packet Block), little and big endian, with mixed-endian detection.
+- Tests for single-block, two-interface, two-section and truncated pcapng.
+- Equivalence test: same traffic in pcap and pcapng gives identical JSON.
+- README section "Formatos de entrada".
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

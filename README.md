@@ -211,7 +211,7 @@ Example JSON (truncated):
 
 ```json
 {
-  "tool": { "name": "oddnet", "version": "0.3.0" },
+  "tool": { "name": "oddnet", "version": "0.4.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "findings": [
@@ -278,6 +278,22 @@ slower per byte.
 stops and prints a warning on stderr, so a huge file cannot eat all RAM
 without notice.
 
+## Formatos de entrada
+
+`oddnet` detecta el formato por la firma del fichero, no por la extension.
+
+- `.pcap` (microsegundos y nanosegundos, little y big endian).
+- `.pcapng` (Section Header, Interface Description y Enhanced Packet Block;
+  little y big endian). Varios interfaces y varias secciones en un mismo
+  fichero.
+- Ficheros `.gz` con un pcap o pcapng dentro.
+
+No se aceptan: capturas en vivo, formatos de otros analizadores ni bloques
+pcapng que mezclen ordenes de bytes distintos en el mismo fichero (en ese
+caso oddnet avisa y sale con codigo 2). Las interfaces sin bloque de
+descripcion de interfaz o sin resolucion de tiempo se tratan con la
+resolucion por defecto.
+
 ## Limits
 
 - **No live capture, no streaming.** The file must fit in memory.
@@ -291,6 +307,8 @@ without notice.
 - **Base domains use a short public-suffix list**, so some domains group
   incorrectly.
 - **Unusual link types are skipped**; Ethernet and raw IP are supported.
+- **A pcapng file that mixes little and big endian is not read**; oddnet
+  reports the error and exits with code 2.
 
 ### What the CTU run misses
 

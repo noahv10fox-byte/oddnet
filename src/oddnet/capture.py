@@ -98,6 +98,7 @@ def _read_stream(stream: Any) -> Iterator[Packet]:
         raise CaptureError("empty capture")
     fragments: Dict[Tuple[str, str, int, int], dict] = {}
     if head == b"\x0a\x0d\x0d\x0a":
+        stream.seek(0)
         yield from _iter_pcapng(stream, fragments)
         return
     if head not in PCAP_MAGICS:
@@ -124,51 +125,76 @@ def _read_stream(stream: Any) -> Iterator[Packet]:
 
 
 def _iter_pcapng(stream: IO[bytes], fragments: Dict[Tuple[str, str, int, int], dict]) -> Iterator[Packet]:
-    raw_len = _read_exact(stream, 4)
-    bom = _read_exact(stream, 4)
-    if bom == b"\x4d\x3c\x2b\x1a":
-        endian = "<"
-    elif bom == b"\x1a\x2b\x3c\x4d":
-        endian = ">"
-    else:
-        raise CaptureError("bad pcapng byte-order magic")
-    total = struct.unpack(endian + "I", raw_len)[0]
-    if total < 28 or total > MAX_BLOCK:
-        raise CaptureError("bad pcapng section header")
-    _read_exact(stream, total - 12)
-
-    interfaces = []  # list of (linktype, tsresol)
+    endian: Optional[str] = None
+    previous_endian: Optional[str] = None
     while True:
-        head = stream.read(8)
-        if len(head) < 8:
+        type_bytes = stream.read(4)
+        if type_bytes == b"":
             break
-        block_type, block_len = struct.unpack(endian + "II", head)
-        if block_len < 12 or block_len % 4 or block_len > MAX_BLOCK:
-            break
-        body = stream.read(block_len - 12)
-        if len(body) < block_len - 12:
-            break
-        stream.read(4)
-        if block_type == 1:
-            linktype = struct.unpack(endian + "H", body[0:2])[0]
-            interfaces.append((linktype, _tsresol(body[8:], endian)))
-        elif block_type == 6 and len(body) >= 20:
-            iface, ts_high, ts_low, caplen = struct.unpack(endian + "IIII", body[:16])
-            if iface >= len(interfaces):
-                continue
-            linktype, tsresol = interfaces[iface]
-            data = body[20 : 20 + caplen]
-            ts = _pcapng_time(ts_high, ts_low, tsresol)
-            item = _decode(ts, linktype, data)
-            packet = _resolve_fragment(item, fragments)
-            if packet is not None:
-                yield packet
-        elif block_type == 3 and body:
-            linktype, _tsresol_value = interfaces[0] if interfaces else (1, 6)
-            item = _decode(0.0, linktype, body[4:])
-            packet = _resolve_fragment(item, fragments)
-            if packet is not None:
-                yield packet
+        if len(type_bytes) < 4:
+            raise CaptureError("truncated pcapng block")
+        # The first block of a file/section must be a Section Header Block.
+        # Its type is the same in both byte orders.
+        if type_bytes != b"\x0a\x0d\x0d\x0a":
+            raise CaptureError("expected a pcapng section header block")
+
+        prefix = stream.read(8)
+        if len(prefix) < 8:
+            raise CaptureError("truncated pcapng section header")
+        bom = prefix[4:8]
+        if bom == b"M<+":
+            endian = "<"
+        elif bom == b"+<M":
+            endian = ">"
+        else:
+            raise CaptureError("bad pcapng byte-order magic")
+        if previous_endian is not None and endian != previous_endian:
+            raise CaptureError("mixed byte order in pcapng")
+        previous_endian = endian
+        total = struct.unpack(endian + "I", prefix[0:4])[0]
+        if total < 28 or total > MAX_BLOCK:
+            raise CaptureError("bad pcapng section header")
+        _read_exact(stream, total - 12)
+
+        interfaces = []
+        while True:
+            head = stream.read(8)
+            if len(head) == 0:
+                return
+            if len(head) < 8:
+                raise CaptureError("truncated pcapng block")
+            block_type, block_len = struct.unpack(endian + "II", head)
+            if block_type == 0x0A0D0D0A:
+                stream.seek(-8, 1)
+                break
+            if block_len < 12 or block_len % 4 or block_len > MAX_BLOCK:
+                raise CaptureError("bad pcapng block length")
+            body = _read_exact(stream, block_len - 12)
+            _read_exact(stream, 4)
+            if block_type == 1:
+                if len(body) >= 8:
+                    linktype = struct.unpack(endian + "H", body[0:2])[0]
+                    interfaces.append((linktype, _tsresol(body[8:], endian)))
+            elif block_type == 6:
+                if len(body) >= 20:
+                    iface, ts_high, ts_low, caplen = struct.unpack(endian + "IIII", body[:16])
+                    if iface < len(interfaces):
+                        linktype, tsresol = interfaces[iface]
+                        data = body[20 : 20 + caplen]
+                        ts = _pcapng_time(ts_high, ts_low, tsresol)
+                        item = _decode(ts, linktype, data)
+                        packet = _resolve_fragment(item, fragments)
+                        if packet is not None:
+                            yield packet
+            elif block_type == 3:
+                if interfaces and len(body) >= 4:
+                    linktype, _ts = interfaces[0]
+                    caplen = struct.unpack(endian + "I", body[:4])[0]
+                    data = body[4 : 4 + caplen]
+                    item = _decode(0.0, linktype, data)
+                    packet = _resolve_fragment(item, fragments)
+                    if packet is not None:
+                        yield packet
 
 
 def _read_exact(stream: IO[bytes], count: int) -> bytes:
