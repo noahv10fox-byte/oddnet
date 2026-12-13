@@ -211,7 +211,7 @@ Example JSON (truncated):
 
 ```json
 {
-  "tool": { "name": "oddnet", "version": "0.1.0" },
+  "tool": { "name": "oddnet", "version": "0.3.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "findings": [

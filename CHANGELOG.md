@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-12-13
+
+### Added
+
+- Complete package metadata (classifiers, project URLs, license expression).
+- Concrete response tests for clean TCP, unusual UDP port, mixed flows and determinism.
+- Performance guard test (analysis under 10 seconds on a synthetic capture).
+- Release workflow triggered by `v*` tags.
+- `PENDING_PUSH.md` and release notes.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added
