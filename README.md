@@ -17,7 +17,7 @@ packets. Every run is repeatable: the same file gives the same report.
 | Detector | What it flags | Score |
 | --- | --- | --- |
 | `port-mismatch` | HTTP on 443, TLS on 80, TLS on an odd port, SSH outside 22 | 30-65 |
-| `dns-tunnel` | Long or high-entropy labels, many subdomains, TXT/NULL queries, large answers | 55-100 |
+| `dns-tunnel` | Long or high-entropy labels, many subdomains, TXT/NULL queries, large answers, long average label, labels per query, high TXT ratio | 55-100 |
 | `dns-unusual-port` | A DNS message on a port other than 53 | 70 |
 | `dns-nxdomain` | A burst of NXDOMAIN answers to one client (DGA-like) | 70-80 |
 | `scan` | One host sends SYN to many ports or many hosts, with few answers | 55-95 |
@@ -211,7 +211,7 @@ Example JSON (truncated):
 
 ```json
 {
-  "tool": { "name": "oddnet", "version": "0.8.0" },
+  "tool": { "name": "oddnet", "version": "0.9.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "findings": [

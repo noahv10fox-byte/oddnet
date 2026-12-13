@@ -95,6 +95,7 @@ def to_dict(analysis: Analysis) -> dict:
     for finding in analysis.findings:
         counts[finding.confidence] += 1
     return {
+        "schema_version": 2,
         "tool": {"name": "oddnet", "version": __version__},
         "capture": {
             "packets": len(analysis.packets),

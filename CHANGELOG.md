@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.0] - 2026-12-13
+
+### Added
+
+- New DNS tunnel signals: average label length, labels per query, TXT/NULL ratio.
+- schema_version 2 in JSON output.
+
 ## [0.8.0] - 2026-12-13
 
 ### Added

@@ -106,6 +106,10 @@ class Settings:
     dns_label_len: int = 40
     dns_entropy: float = 3.6
     dns_unique_subdomains: int = 8
+    # New DNS tunnel signals. Weight and threshold are documented inline.
+    dns_avg_label_len: int = 20  # weight 15: average label length per query
+    dns_labels_per_query: int = 4  # weight 10: average labels per query
+    dns_txt_ratio: float = 0.5  # weight 15: share of responses carrying TXT/NULL
     nxdomain_min: int = 20
     large_flow_bytes: int = 1_000_000
     min_outlier_bytes: int = 250_000
@@ -397,6 +401,29 @@ def _port_mismatch(flows: Dict[tuple, Flow], settings: Settings) -> List[Finding
 
 
 def _dns_tunnel(packets: Sequence[Packet], flows: Dict[tuple, Flow], settings: Settings) -> List[Finding]:
+    """Detect DNS traffic that looks like a tunnel.
+
+    Signals and weights:
+    - long labels: +25 when the longest label is at least dns_label_len
+      (default 40) characters.
+    - high entropy: +25 when the maximum per-label Shannon entropy is at
+      least dns_entropy (default 3.6).
+    - many unique subdomains: +30 when at least dns_unique_subdomains
+      (default 8) distinct subdomains are seen.
+    - TXT/NULL queries: +10 when the query types include TXT, NULL or ANY.
+    - large answers: +15 when the responses carry at least 4096 bytes in
+      total or one answer of at least 512 bytes.
+    - query volume: +15 when at least 100 queries are seen.
+    - long average label: +15 when the mean label length is at least
+      dns_avg_label_len (default 20).
+    - many labels per query: +10 when a query has at least
+      dns_labels_per_query (default 4) labels on average.
+    - high TXT ratio: +15 when at least dns_txt_ratio (default 0.5) of the
+      responses carry TXT or NULL records.
+
+    A finding is kept when the score is at least 55 and at least one of the
+    strong signals fires (unique subdomains plus a content signal).
+    """
     records: Dict[str, dict] = {}
     for src, _dst, _sport, _dport, _proto, ts, message in _iter_dns(packets, flows):
         base = dns.base_domain(message.qname)
@@ -413,17 +440,35 @@ def _dns_tunnel(packets: Sequence[Packet], flows: Dict[tuple, Flow], settings: S
                 "max_answer": 0,
                 "first": ts,
                 "last": ts,
+                "label_len_total": 0,
+                "label_count": 0,
+                "query_label_counts": 0,
+                "query_count_for_labels": 0,
+                "responses": 0,
+                "txt_null_responses": 0,
             }
         record["first"] = min(record["first"], ts)
         record["last"] = max(record["last"], ts)
         if message.is_response:
             record["response_bytes"] += message.answer_bytes
             record["max_answer"] = max(record["max_answer"], message.answer_bytes)
+            record["responses"] += 1
+            if message.answer_types & {dns.TXT, dns.NULL}:
+                record["txt_null_responses"] += 1
         else:
             record["queries"] += 1
-            record["labels"].add(dns.subdomain(message.qname))
+            subdomain = dns.subdomain(message.qname)
+            if subdomain:
+                record["labels"].add(subdomain)
             record["qtypes"].add(message.qtype)
             record["sources"].add(src)
+            # Per-label entropy and length signals.
+            labels = [part for part in message.qname.split(".") if part]
+            record["query_label_counts"] += len(labels)
+            record["query_count_for_labels"] += 1
+            for part in labels:
+                record["label_len_total"] += len(part)
+                record["label_count"] += 1
 
     findings = []
     for base, record in records.items():
@@ -434,6 +479,14 @@ def _dns_tunnel(packets: Sequence[Packet], flows: Dict[tuple, Flow], settings: S
         candidates = [dns.shannon_entropy(label) for label in labels if len(label) >= 20]
         entropy = max(candidates) if candidates else 0.0
         unique = len(labels)
+        avg_label_len = record["label_len_total"] / record["label_count"] if record["label_count"] else 0.0
+        labels_per_query = (
+            record["query_label_counts"] / record["query_count_for_labels"]
+            if record["query_count_for_labels"]
+            else 0.0
+        )
+        txt_ratio = record["txt_null_responses"] / record["responses"] if record["responses"] else 0.0
+
         score = 0
         reasons = []
         if longest >= settings.dns_label_len:
@@ -454,8 +507,27 @@ def _dns_tunnel(packets: Sequence[Packet], flows: Dict[tuple, Flow], settings: S
         if record["queries"] >= 100:
             score += 15
             reasons.append("query volume")
+        if avg_label_len >= settings.dns_avg_label_len:
+            score += 15
+            reasons.append("long average label")
+        if labels_per_query >= settings.dns_labels_per_query:
+            score += 10
+            reasons.append("many labels per query")
+        if txt_ratio >= settings.dns_txt_ratio:
+            score += 15
+            reasons.append("high TXT ratio")
+
         strong = unique >= settings.dns_unique_subdomains and bool(
-            {"long labels", "high entropy labels", "TXT/NULL queries", "query volume"} & set(reasons)
+            {
+                "long labels",
+                "high entropy labels",
+                "TXT/NULL queries",
+                "query volume",
+                "long average label",
+                "many labels per query",
+                "high TXT ratio",
+            }
+            & set(reasons)
         )
         if score < 55 or not strong:
             continue
@@ -475,7 +547,13 @@ def _dns_tunnel(packets: Sequence[Packet], flows: Dict[tuple, Flow], settings: S
                     "unique_subdomains": unique,
                     "longest_label": longest,
                     "max_entropy": round(entropy, 2),
+                    "avg_label_len": round(avg_label_len, 2),
+                    "labels_per_query": round(labels_per_query, 2),
+                    "txt_ratio": round(txt_ratio, 2),
                     "reasons": reasons,
+                    # Short aliases expected by CI and reports.
+                    "entropy": round(entropy, 2),
+                    "labels": unique,
                 },
                 tags=["T1071.004", "T1048.003"],
                 first_seen=record["first"],

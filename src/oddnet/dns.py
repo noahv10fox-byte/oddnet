@@ -99,6 +99,10 @@ class DnsMessage:
     def answer_bytes(self) -> int:
         return sum(length for _atype, length in self.answers)
 
+    @property
+    def answer_types(self) -> set:
+        return {atype for atype, _length in self.answers}
+
 
 def parse_message(payload: bytes) -> Optional[DnsMessage]:
     if len(payload) < 12:
