@@ -119,6 +119,8 @@ class Settings:
     arp_flood_packets: int = 50
     beacon_min_events: int = 10
     beacon_cv: float = 0.2
+    # Homogeneity of packet sizes across the repeated connections.
+    beacon_size_cv: float = 0.2  # weight 20: size coefficient of variation
     beacon_min_interval: float = 5.0
     tcp_estab_repeat_min_flows: int = 6
     tcp_estab_repeat_min_ports: int = 6
@@ -960,23 +962,36 @@ def beacon_candidates(
     settings: Settings,
     baseline: Optional[Baseline] = None,
 ) -> List[dict]:
-    """Return every connection group with its interval statistics.
+    """Return every connection group with its interval and size statistics.
+
+    Signals and weights:
+    - regular interval: the gap CV must be at most beacon_cv (default 0.2).
+      Weight 30.
+    - connection count: at least beacon_min_events (default 10) SYNs.
+      Weight 20.
+    - size homogeneity: packet size CV at most beacon_size_cv (default 0.2).
+      Weight 20.
+    - repeated destination: all SYNs go to the same dst:dport. Weight 10.
 
     Unlike _beacon this keeps groups that fail a threshold, with score 0.
     That is what the evaluation needs to explain a false negative.
     """
-    times: Dict[tuple, List[float]] = defaultdict(list)
+    groups: Dict[tuple, List[Tuple[float, int]]] = defaultdict(list)
     for packet in packets:
         if packet.proto != "tcp":
             continue
         if packet.tcp_flags & TH_SYN and not packet.tcp_flags & TH_ACK:
-            times[(packet.src, packet.dst, packet.dport)].append(packet.ts)
+            groups[(packet.src, packet.dst, packet.dport)].append((packet.ts, packet.size))
     candidates = []
-    for (src, dst, dport), stamps in times.items():
-        ordered = sorted(stamps)
-        gaps = [later - earlier for earlier, later in zip(ordered, ordered[1:]) if later > earlier]
+    for (src, dst, dport), items in groups.items():
+        ordered = sorted(items, key=lambda item: item[0])
+        stamps = [item[0] for item in ordered]
+        sizes = [item[1] for item in ordered]
+        gaps = [later - earlier for earlier, later in zip(stamps, stamps[1:]) if later > earlier]
         mean = statistics.mean(gaps) if gaps else 0.0
         cv = statistics.pstdev(gaps) / mean if mean else 0.0
+        size_mean = statistics.mean(sizes) if sizes else 0.0
+        size_cv = (statistics.pstdev(sizes) / size_mean) if size_mean else 0.0
         known = baseline.periodic(src, dst, dport) if baseline else None
         reasons = []
         if len(stamps) < settings.beacon_min_events:
@@ -987,6 +1002,8 @@ def beacon_candidates(
             reasons.append("short_interval")
         if not known and cv > settings.beacon_cv:
             reasons.append("high_cv")
+        if size_cv > settings.beacon_size_cv:
+            reasons.append("variable_size")
         title, score = "", 0
         if not reasons:
             if known:
@@ -1007,8 +1024,10 @@ def beacon_candidates(
                 "connections": len(stamps),
                 "mean_interval": mean,
                 "cv": cv,
-                "first_seen": ordered[0] if ordered else 0.0,
-                "last_seen": ordered[-1] if ordered else 0.0,
+                "size_mean": size_mean,
+                "size_cv": size_cv,
+                "first_seen": stamps[0] if stamps else 0.0,
+                "last_seen": stamps[-1] if stamps else 0.0,
                 "score": score,
                 "title": title,
                 "reasons": reasons,
@@ -1040,7 +1059,12 @@ def _beacon(
                     "connections": candidate["connections"],
                     "mean_interval": round(candidate["mean_interval"], 1),
                     "cv": round(candidate["cv"], 2),
+                    "size_mean": round(candidate["size_mean"], 1),
+                    "size_cv": round(candidate["size_cv"], 2),
                     "baseline_known": candidate["baseline_known"],
+                    # Short aliases expected by CI and reports.
+                    "interval_cv": round(candidate["cv"], 2),
+                    "conns": candidate["connections"],
                 },
                 tags=["T1071", "T1573"],
                 first_seen=candidate["first_seen"],

@@ -397,3 +397,11 @@ This does **not** equal the real corpus. The synthetic pcaps are small and
 controlled; they do not contain the noise, caching and CDN traffic of a real
 network. A real measurement still needs the CTU or another real corpus, and the
 current CTU measurement remains as documented above.
+
+## Synthetic beacon corpus (0.10.0)
+
+The beacon detector now also checks packet-size homogeneity. A synthetic corpus
+in `tests/test_beacon.py` covers three cases: a clear beacon (48 SYNs every
+60 s, identical size), irregular HTTPS gaps (not flagged) and a single long
+flow (not flagged). This is synthetic and does not represent real network
+traffic or the CTU corpus.

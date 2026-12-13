@@ -29,7 +29,7 @@ packets. Every run is repeatable: the same file gives the same report.
 | `tcp-anomaly` | NULL scan, XMAS scan, SYN+FIN packets | 75-80 |
 | `http-anomaly` | Executable download, scripted client, request to a bare IP | 45-70 |
 | `tls-anomaly` | ClientHello without SNI, SNI that is an IP address or random text | 55-65 |
-| `beacon` | Regular TCP connections to one destination (low jitter) | 55-70 |
+| `beacon` | Regular TCP connections to one destination (low jitter, size homogeneity, repeated destination) | 55-70 |
 | `tcp-estab-repeat` | Many small completed TCP flows to one external host | 60 |
 | `tcp-attempt-repeat` | Many failed TCP handshakes to one external host | 60 |
 | `volume-outlier` | A flow far larger than the host baseline or the median | 55-95 |
@@ -211,7 +211,7 @@ Example JSON (truncated):
 
 ```json
 {
-  "tool": { "name": "oddnet", "version": "0.9.0" },
+  "tool": { "name": "oddnet", "version": "0.10.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "findings": [
