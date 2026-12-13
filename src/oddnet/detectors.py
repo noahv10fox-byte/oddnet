@@ -1164,7 +1164,7 @@ def _volume_outlier(
 def _icmp_tunnel(packets: Sequence[Packet], settings: Settings) -> List[Finding]:
     groups: Dict[Tuple[str, str], List[Packet]] = defaultdict(list)
     for packet in packets:
-        if packet.proto in ("icmp", "icmpv6") and len(packet.payload) >= settings.icmp_payload:
+        if packet.proto == "icmp" and len(packet.payload) >= settings.icmp_payload:
             groups[(packet.src, packet.dst)].append(packet)
     findings = []
     for (src, dst), group in groups.items():

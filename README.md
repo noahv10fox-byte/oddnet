@@ -211,7 +211,7 @@ Example JSON (truncated):
 
 ```json
 {
-  "tool": { "name": "oddnet", "version": "0.4.0" },
+  "tool": { "name": "oddnet", "version": "0.5.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "findings": [
@@ -253,6 +253,18 @@ Exit codes:
    merged, so a header or login split over segments is still seen.
 3. **Detect**: each detector looks at packets, flows or reassembled streams.
 4. **Rank**: findings get a score, are de-duplicated per flow, and are sorted.
+
+## IPv6
+
+`oddnet` lee cabeceras IPv6 de 40 bytes y extrae version, clase de trafico,
+longitud de carga, siguiente cabecera, limite de saltos y direcciones origen y
+destino en forma canonica (minusculas y comprimidas, por ejemplo `::1` y
+`2001:db8::1`).
+
+Cabeceras de extension: se siguen las basicas (Hop-by-Hop, Routing, Fragment,
+Destination Options) y se decodifica el protocolo que queda por encima. Un
+flujo IPv6 con TCP o UDP por encima pasa por los mismos detectores que en
+IPv4. Un flujo ICMPv6 se trata como no analizable y no genera hallazgos.
 
 ## Precision and performance
 
@@ -309,6 +321,8 @@ resolucion por defecto.
 - **Unusual link types are skipped**; Ethernet and raw IP are supported.
 - **A pcapng file that mixes little and big endian is not read**; oddnet
   reports the error and exits with code 2.
+- **IPv6 extension headers beyond the basic ones are not followed**; the flow
+  is left without TCP/UDP ports and produces no finding for those protocols.
 
 ### What the CTU run misses
 

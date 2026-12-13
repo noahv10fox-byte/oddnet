@@ -3,6 +3,17 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.0] - 2026-12-13
+
+### Added
+
+- IPv6 header decoding (fixed 40-byte header, canonical addresses).
+- Basic IPv6 extension headers (Hop-by-Hop, Routing, Fragment, Destination
+  Options) are followed.
+- IPv6 TCP/UDP flows pass through the same detectors as IPv4.
+- ICMPv6 is treated as not analyzable and produces no findings.
+- Tests for IPv6 TCP, UDP, extension header and canonical addresses.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
