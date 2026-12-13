@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import html
 import json
+from collections import Counter
 from datetime import datetime, timezone
 from typing import List, Optional
 
 from . import __version__
 from .detectors import Analysis, Finding
+from .flows import is_internal
 
 
 def _utc(ts: float) -> str:
@@ -90,12 +92,34 @@ def format_table(analysis: Analysis, top: Optional[int] = None) -> str:
     return "\n".join(lines)
 
 
+def _host_summary(analysis: Analysis) -> list:
+    packets_by_host: Counter[str] = Counter()
+    bytes_by_host: Counter[str] = Counter()
+    flows_by_host: Counter[str] = Counter()
+    for packet in analysis.packets:
+        packets_by_host[packet.src] += 1
+        bytes_by_host[packet.src] += packet.size
+    for flow in analysis.flows.values():
+        flows_by_host[flow.src] += 1
+    hosts = sorted(packets_by_host, key=lambda host: (-bytes_by_host[host], host))
+    return [
+        {
+            "host": host,
+            "packets": packets_by_host[host],
+            "bytes": bytes_by_host[host],
+            "flows": flows_by_host[host],
+            "internal": is_internal(host),
+        }
+        for host in hosts
+    ]
+
+
 def to_dict(analysis: Analysis) -> dict:
     counts = {"high": 0, "medium": 0, "low": 0}
     for finding in analysis.findings:
         counts[finding.confidence] += 1
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "tool": {"name": "oddnet", "version": __version__},
         "capture": {
             "packets": len(analysis.packets),
@@ -107,6 +131,7 @@ def to_dict(analysis: Analysis) -> dict:
             "baseline_hosts": analysis.baseline_hosts,
         },
         "counts": counts,
+        "hosts": _host_summary(analysis),
         "findings": [finding.to_dict() for finding in analysis.findings],
     }
 

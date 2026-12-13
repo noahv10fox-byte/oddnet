@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.0] - 2026-12-13
+
+### Added
+
+- Per-host traffic summary (`hosts`) in the JSON report, sorted by bytes.
+- `schema_version` 3 in JSON output.
+
 ## [0.10.0] - 2026-12-13
 
 ### Added
