@@ -56,6 +56,7 @@ class Packet:
     arp_sender_mac: str = ""
     arp_target_ip: str = ""
     arp_op: int = 0
+    raw: bytes = b""
 
 
 @dataclass
@@ -121,6 +122,7 @@ def _read_stream(stream: Any) -> Iterator[Packet]:
         item = _decode(ts_sec + ts_frac / scale, network, data)
         packet = _resolve_fragment(item, fragments)
         if packet is not None:
+            packet.raw = data
             yield packet
 
 
@@ -185,6 +187,7 @@ def _iter_pcapng(stream: IO[bytes], fragments: Dict[Tuple[str, str, int, int], d
                         item = _decode(ts, linktype, data)
                         packet = _resolve_fragment(item, fragments)
                         if packet is not None:
+                            packet.raw = data
                             yield packet
             elif block_type == 3:
                 if interfaces and len(body) >= 4:
@@ -194,6 +197,7 @@ def _iter_pcapng(stream: IO[bytes], fragments: Dict[Tuple[str, str, int, int], d
                     item = _decode(0.0, linktype, data)
                     packet = _resolve_fragment(item, fragments)
                     if packet is not None:
+                        packet.raw = data
                         yield packet
 
 
@@ -450,3 +454,59 @@ def _decode_l4(ts, src, dst, protocol, body, size, src_mac, dst_mac, vlan) -> Op
         payload = body[8:] if len(body) >= 8 else b""
         return Packet(proto="icmpv6", payload=payload, **base)
     return Packet(proto="ip-%d" % protocol, **base)
+
+
+def read_pcap_format(path: str) -> tuple:
+    """Return (endian, timestamp_scale, global_header_bytes) for a capture."""
+    with open(path, "rb") as stream:
+        head = stream.read(4)
+        if head == b"\x0a\x0d\x0d\x0a":
+            linktype = _first_pcapng_linktype(path)
+            global_header = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, linktype)
+            return "<", 1_000_000, global_header
+        if head not in PCAP_MAGICS:
+            raise CaptureError("not a pcap or pcapng file (bad magic)")
+        endian, scale = PCAP_MAGICS[head]
+        stream.seek(0)
+        global_header = stream.read(24)
+        if len(global_header) < 24:
+            raise CaptureError("truncated pcap header")
+        return endian, scale, global_header
+
+
+def _first_pcapng_linktype(path: str) -> int:
+    with open(path, "rb") as stream:
+        if stream.read(4) != b"\x0a\x0d\x0d\x0a":
+            return 1
+        prefix = stream.read(8)
+        if len(prefix) < 8:
+            return 1
+        bom = prefix[4:8]
+        if bom == b"M<+\x1a":
+            endian = "<"
+        elif bom == b"\x1a+<M":
+            endian = ">"
+        else:
+            return 1
+        total = struct.unpack(endian + "I", prefix[0:4])[0]
+        stream.seek(total)
+        while True:
+            head = stream.read(8)
+            if len(head) < 8:
+                return 1
+            block_type, block_len = struct.unpack(endian + "II", head)
+            if block_type == 0x0A0D0D0A:
+                prefix = stream.read(8)
+                if len(prefix) < 8:
+                    return 1
+                bom = prefix[4:8]
+                endian = "<" if bom == b"M<+\x1a" else ">"
+                total = struct.unpack(endian + "I", prefix[0:4])[0]
+                stream.seek(total - 12, 1)
+                continue
+            if block_len < 12 or block_len > MAX_BLOCK:
+                return 1
+            body = stream.read(block_len - 12)
+            stream.read(4)
+            if block_type == 1 and len(body) >= 2:
+                return struct.unpack(endian + "H", body[0:2])[0]

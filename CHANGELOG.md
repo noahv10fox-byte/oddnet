@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0] - 2026-12-13
+
+### Added
+
+- `oddnet extract` command to write a pcap with only suspicious flows.
+- pcapng input produces classic pcap output.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added

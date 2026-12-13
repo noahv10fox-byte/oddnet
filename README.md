@@ -211,7 +211,7 @@ Example JSON (truncated):
 
 ```json
 {
-  "tool": { "name": "oddnet", "version": "0.6.0" },
+  "tool": { "name": "oddnet", "version": "0.7.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "findings": [
@@ -387,6 +387,22 @@ Tabla de exit codes:
 | 1 | Al menos un hallazgo alcanza `--fail-on` |
 | 2 | Argumentos incorrectos, captura ilegible o baseline malo |
 | 3 | La captura no produjo paquetes |
+
+## extract
+
+`oddnet extract <pcap> --out <salida.pcap>` escribe un pcap nuevo con solo los
+paquetes de los flujos que dispararon algun hallazgo. Opciones: `--min-severity`
+y `--only <detector>`. Si no hay hallazgos, no escribe fichero, lo dice y sale 1.
+Si el fichero de salida existe, no lo pisa sin `--force`.
+
+Ejemplo:
+
+```bash
+oddnet extract captura.pcap --out sospechoso.pcap --min-severity medium --force
+```
+
+Limites: con entrada pcapng la salida sale en pcap clasico. Ruta de salida en
+carpeta inexistente o sin permisos de escritura da mensaje claro y exit 2.
 
 ## Development
 

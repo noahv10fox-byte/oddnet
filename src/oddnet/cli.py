@@ -6,6 +6,7 @@ import argparse
 import ipaddress
 import json
 import os
+import struct
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import List, Optional
 
 from . import __version__
 from .baseline import Baseline
-from .capture import CaptureError, packets_from_bytes, read_packets
+from .capture import CaptureError, packets_from_bytes, read_packets, read_pcap_format
 from .config import PROFILES, settings_for
 from .detectors import Analysis, Finding, Settings, analyze
 from .report import format_table, summary_line, to_json, to_markdown, to_sarif
@@ -122,6 +123,21 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("selftest", help="run the built-in synthetic checks")
     demo = sub.add_parser("demo", help="write a synthetic capture with known anomalies")
     demo.add_argument("--out", default="suspicious.pcap", help="output path")
+
+    extract = sub.add_parser("extract", help="write a pcap with only suspicious flows")
+    extract.add_argument("capture", metavar="CAPTURE", help=".pcap, .pcapng or .gz file")
+    extract.add_argument("--out", required=True, metavar="PATH", help="output .pcap path")
+    extract.add_argument(
+        "--profile", choices=PROFILES, default="balanced", help="threshold profile (default balanced)"
+    )
+    extract.add_argument(
+        "--min-severity",
+        choices=["low", "medium", "high"],
+        default="low",
+        help="consider findings at or above this severity (default low)",
+    )
+    extract.add_argument("--only", metavar="DETECTOR", help="keep only findings from this detector")
+    extract.add_argument("--force", action="store_true", help="overwrite an existing output file")
     return parser
 
 
@@ -171,11 +187,11 @@ def _collect(paths: List[str], limit: int):
 def _settings_for_args(args: argparse.Namespace) -> Settings:
     settings = settings_for(args.profile)
     overrides = {}
-    if args.min_score is not None:
+    if getattr(args, "min_score", None) is not None:
         overrides["min_score"] = max(0, args.min_score)
-    if args.scan_ports is not None:
+    if getattr(args, "scan_ports", None) is not None:
         overrides["scan_ports"] = args.scan_ports
-    if args.scan_hosts is not None:
+    if getattr(args, "scan_hosts", None) is not None:
         overrides["scan_hosts"] = args.scan_hosts
     if overrides:
         settings = replace(settings, **overrides)
@@ -364,6 +380,78 @@ def _run_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_extract(args: argparse.Namespace) -> int:
+    settings = _settings_for_args(args)
+    try:
+        packets = list(read_packets(args.capture))
+    except (OSError, CaptureError) as exc:
+        print("oddnet: cannot read %s: %s" % (args.capture, exc), file=sys.stderr)
+        return 2
+    if not packets:
+        print("oddnet: no packets parsed", file=sys.stderr)
+        return 3
+    analysis = analyze(packets, settings)
+    findings = [
+        finding
+        for finding in analysis.findings
+        if CONFIDENCE_ORDER[finding.confidence] >= CONFIDENCE_ORDER[args.min_severity]
+    ]
+    if args.only:
+        findings = [finding for finding in findings if finding.detector == args.only]
+    if not findings:
+        print("oddnet: no findings, nothing to extract")
+        return 1
+    suspicious = {
+        (finding.src, finding.dst, finding.sport, finding.dport, finding.proto) for finding in findings
+    }
+    selected = [
+        packet
+        for packet in packets
+        if (packet.src, packet.dst, packet.sport, packet.dport, packet.proto) in suspicious
+    ]
+    if not selected:
+        print("oddnet: no packets matched the findings")
+        return 1
+
+    out = args.out
+    if os.path.exists(out) and not args.force:
+        print("oddnet: output file exists, use --force to overwrite: %s" % out, file=sys.stderr)
+        return 2
+    parent = os.path.dirname(os.path.abspath(out))
+    if not os.path.isdir(parent):
+        print("oddnet: output directory does not exist: %s" % parent, file=sys.stderr)
+        return 2
+    if not os.access(parent, os.W_OK):
+        print("oddnet: no write permission for: %s" % parent, file=sys.stderr)
+        return 2
+    if os.path.exists(out) and not os.access(out, os.W_OK):
+        print("oddnet: no write permission for: %s" % out, file=sys.stderr)
+        return 2
+
+    try:
+        endian, scale, global_header = read_pcap_format(args.capture)
+    except (OSError, CaptureError) as exc:
+        print("oddnet: cannot read %s: %s" % (args.capture, exc), file=sys.stderr)
+        return 2
+
+    try:
+        with open(out, "wb") as handle:
+            handle.write(global_header)
+            for packet in selected:
+                if not packet.raw:
+                    continue
+                ts = packet.ts
+                sec = int(ts)
+                frac = int(round((ts - sec) * scale))
+                handle.write(struct.pack(endian + "IIII", sec, frac, len(packet.raw), len(packet.raw)))
+                handle.write(packet.raw)
+    except OSError as exc:
+        print("oddnet: cannot write %s: %s" % (out, exc), file=sys.stderr)
+        return 2
+    print("wrote %s (%d packets)" % (out, len(selected)))
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -377,5 +465,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _run_selftest(args)
     if args.command == "demo":
         return _run_demo(args)
+    if args.command == "extract":
+        return _run_extract(args)
     parser.print_help()
     return 2
