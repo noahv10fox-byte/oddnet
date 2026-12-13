@@ -16,7 +16,7 @@ from .baseline import Baseline
 from .capture import CaptureError, packets_from_bytes, read_packets
 from .config import PROFILES, settings_for
 from .detectors import Analysis, Finding, Settings, analyze
-from .report import format_table, summary_line, to_json, to_markdown
+from .report import format_table, summary_line, to_json, to_markdown, to_sarif
 from .samples import clean_capture, demo_capture
 
 DEFAULT_MAX_PACKETS = 1_000_000
@@ -54,7 +54,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("analyze", help="analyze one or more captures")
     run.add_argument("captures", nargs="+", metavar="CAPTURE", help=".pcap, .pcapng or .gz file")
+    run.add_argument(
+        "--format", choices=["text", "json", "sarif"], default="text", help="output format (default text)"
+    )
     run.add_argument("--json", metavar="PATH", help="write JSON report ('-' for stdout)")
+    run.add_argument(
+        "--min-severity",
+        choices=["low", "medium", "high"],
+        default="low",
+        help="hide findings below this severity (default low)",
+    )
     run.add_argument("--markdown", metavar="PATH", help="write a Markdown report")
     run.add_argument(
         "--profile", choices=PROFILES, default="balanced", help="threshold profile (default balanced)"
@@ -238,25 +247,37 @@ def _run_analyze(args: argparse.Namespace) -> int:
     if networks:
         analysis.findings = [f for f in analysis.findings if not _allowed(f, networks)]
 
-    if not args.quiet:
-        print(summary_line(analysis))
-        print()
-    print(format_table(analysis, args.top))
+    all_findings = list(analysis.findings)
+    visible = [
+        finding
+        for finding in all_findings
+        if CONFIDENCE_ORDER[finding.confidence] >= CONFIDENCE_ORDER[args.min_severity]
+    ]
+    analysis.findings = visible
 
-    if args.json:
+    if args.format == "text":
+        if not args.quiet:
+            print(summary_line(analysis))
+            print()
+        print(format_table(analysis, args.top))
+
+    if args.format == "json" or args.json:
         payload = to_json(analysis)
-        if args.json == "-":
+        if args.json == "-" or (args.format == "json" and not args.json):
             print(payload)
-        else:
+        if args.json and args.json != "-":
             with open(args.json, "w", encoding="utf-8") as handle:
                 handle.write(payload + "\n")
+    if args.format == "sarif":
+        uri = args.captures[0] if args.captures else "input.pcap"
+        print(to_sarif(analysis, uri))
     if args.markdown:
         with open(args.markdown, "w", encoding="utf-8") as handle:
             handle.write(to_markdown(analysis))
 
     if args.fail_on != "none":
         threshold = CONFIDENCE_ORDER[args.fail_on]
-        if any(CONFIDENCE_ORDER[f.confidence] >= threshold for f in analysis.findings):
+        if any(CONFIDENCE_ORDER[f.confidence] >= threshold for f in all_findings):
             return 1
     return 0
 

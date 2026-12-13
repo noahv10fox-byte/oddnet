@@ -211,7 +211,7 @@ Example JSON (truncated):
 
 ```json
 {
-  "tool": { "name": "oddnet", "version": "0.5.0" },
+  "tool": { "name": "oddnet", "version": "0.6.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "findings": [
@@ -353,6 +353,40 @@ UDP labels are not measured. Both recall detectors are TCP-only, so the
 El workflow `.github/workflows/release.yml` se dispara con el tag, comprueba que la
 version del tag coincide con la de `pyproject.toml`, construye wheel y sdist con
 `python -m build` y los sube a la release con `GITHUB_TOKEN`.
+
+## Uso en CI
+
+Ejemplo de workflow de GitHub Actions:
+
+```yaml
+name: oddnet
+on: [push, pull_request]
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install oddnet
+      - run: oddnet analyze capture.pcap --format sarif --min-severity medium --fail-on high > results.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: results.sarif
+```
+
+El workflow sube el SARIF con `upload-sarif` y falla si hay hallazgos altos
+(gracias a `--fail-on high`).
+
+Tabla de exit codes:
+
+| Codigo | Significado |
+| --- | --- |
+| 0 | Ningun hallazgo alcanza `--fail-on` |
+| 1 | Al menos un hallazgo alcanza `--fail-on` |
+| 2 | Argumentos incorrectos, captura ilegible o baseline malo |
+| 3 | La captura no produjo paquetes |
 
 ## Development
 

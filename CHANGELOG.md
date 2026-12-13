@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.0] - 2026-12-13
+
+### Added
+
+- `--format sarif` with SARIF 2.1.0 output and bundled schema.
+- `--min-severity` to filter printed findings.
+- README section "Uso en CI" with GitHub Actions example and exit code table.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

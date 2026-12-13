@@ -109,6 +109,60 @@ def to_dict(analysis: Analysis) -> dict:
     }
 
 
+def _evidence_text(finding: Finding) -> str:
+    parts = []
+    for key, value in finding.evidence.items():
+        if isinstance(value, (list, tuple)):
+            text = "/".join(str(item) for item in value)
+        else:
+            text = str(value)
+        parts.append("%s=%s" % (key, text))
+    return ", ".join(parts)
+
+
+def to_sarif(analysis: Analysis, uri: str) -> str:
+    seen = set()
+    rules = []
+    for finding in analysis.findings:
+        if finding.detector in seen:
+            continue
+        seen.add(finding.detector)
+        rules.append({"id": finding.detector, "name": finding.detector})
+    results = []
+    for finding in analysis.findings:
+        if finding.confidence == "high":
+            level = "error"
+        elif finding.confidence == "medium":
+            level = "warning"
+        else:
+            level = "note"
+        results.append(
+            {
+                "ruleId": finding.detector,
+                "level": level,
+                "message": {"text": _evidence_text(finding)},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": uri},
+                        }
+                    }
+                ],
+            }
+        )
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {"driver": {"name": "oddnet", "version": __version__, "rules": rules}},
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(sarif, indent=2, sort_keys=False)
+
+
 def to_json(analysis: Analysis) -> str:
     return json.dumps(to_dict(analysis), indent=2, sort_keys=False)
 
