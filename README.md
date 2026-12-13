@@ -211,7 +211,7 @@ Example JSON (truncated):
 
 ```json
 {
-  "tool": { "name": "oddnet", "version": "0.7.0" },
+  "tool": { "name": "oddnet", "version": "0.8.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "findings": [
@@ -403,6 +403,31 @@ oddnet extract captura.pcap --out sospechoso.pcap --min-severity medium --force
 
 Limites: con entrada pcapng la salida sale en pcap clasico. Ruta de salida en
 carpeta inexistente o sin permisos de escritura da mensaje claro y exit 2.
+
+## Informe HTML
+
+`oddnet analyze captura.pcap --format html --out informe.html` genera un
+fichero HTML autocontenido (sin CSS ni JS externos, sin red) que se abre con
+doble clic. Incluye resumen, tabla de hallazgos y tabla de flujos no
+analizables con su motivo. Sin hallazgos, el informe lo dice con claridad.
+
+Ejemplo de salida (texto):
+
+```
+<!DOCTYPE html>
+<html>
+  <head><meta charset="utf-8"><title>oddnet report</title></head>
+  <body>
+    <h1>oddnet report</h1>
+    <p>Packets: 10 | Flows: 2 | Findings: 1 (high 0, medium 1, low 0)</p>
+    <h2>Findings</h2>
+    <table>...</table>
+  </body>
+</html>
+```
+
+Limites: el informe escapa todo texto del trafico; un pcap con texto raro no
+rompe el HTML ni inyecta etiquetas.
 
 ## Development
 

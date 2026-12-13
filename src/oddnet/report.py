@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -194,3 +195,79 @@ def to_markdown(analysis: Analysis) -> str:
     if not analysis.findings:
         lines.append("| - | - | - | - | No findings above the score threshold |")
     return "\n".join(lines) + "\n"
+
+
+def to_html(analysis: Analysis, capture: str = "capture") -> str:
+    counts = {"high": 0, "medium": 0, "low": 0}
+    for finding in analysis.findings:
+        counts[finding.confidence] += 1
+    capture_name = capture
+    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+    rows = []
+    for finding in analysis.findings:
+        flow_label = "%s -> %s" % (finding.src, finding.dst)
+        if finding.dport:
+            flow_label += ":%d" % finding.dport
+        rows.append(
+            "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            % (
+                html.escape(finding.detector),
+                html.escape(finding.confidence),
+                html.escape(flow_label),
+                html.escape(_evidence(finding, 120)),
+            )
+        )
+    findings_table = (
+        "<table><thead><tr><th>Detector</th><th>Severity</th><th>Flow</th><th>Evidence</th></tr></thead><tbody>%s</tbody></table>"
+        % "".join(rows)
+    )
+    if not analysis.findings:
+        findings_table = "<p>No findings above the score threshold.</p>"
+
+    incomplete_rows = []
+    for flow in analysis.flows.values():
+        if not getattr(flow, "incomplete", False):
+            continue
+        flow_text = "%s -> %s" % (flow.src, flow.dst)
+        if flow.dport:
+            flow_text += ":%d" % flow.dport
+        reason = getattr(flow, "incomplete_reason", "") or "incomplete"
+        incomplete_rows.append(
+            "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            % (
+                html.escape(flow_text),
+                html.escape(flow.proto),
+                html.escape(reason),
+                html.escape(str(getattr(flow, "lost_bytes", 0))),
+            )
+        )
+    if incomplete_rows:
+        incomplete_table = (
+            "<table><thead><tr><th>Flow</th><th>Proto</th><th>Reason</th><th>Lost bytes</th></tr></thead><tbody>%s</tbody></table>"
+            % "".join(incomplete_rows)
+        )
+    else:
+        incomplete_table = "<p>No unanalyzable flows.</p>"
+
+    return (
+        '<!DOCTYPE html><html><head><meta charset="utf-8"><title>oddnet report</title>'
+        "<style>body{font-family:sans-serif;margin:2rem;}table{border-collapse:collapse;width:100%%;}th,td{border:1px solid #ccc;padding:.4rem;text-align:left;}th{background:#f2f2f2;}</style>"
+        "</head><body>"
+        "<h1>oddnet report</h1>"
+        "<p>Capture: %s | Generated: %s</p>"
+        "<p>Packets: %d | Flows: %d | Findings: %d (high %d, medium %d, low %d)</p>"
+        "<h2>Findings</h2>%s"
+        "<h2>Unanalyzable flows</h2>%s"
+        "</body></html>"
+    ) % (
+        html.escape(capture_name),
+        html.escape(generated),
+        len(analysis.packets),
+        analysis.n_flows,
+        len(analysis.findings),
+        counts["high"],
+        counts["medium"],
+        counts["low"],
+        findings_table,
+        incomplete_table,
+    )

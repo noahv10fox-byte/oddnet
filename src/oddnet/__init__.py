@@ -1,6 +1,6 @@
 """oddnet: find unusual traffic in packet captures."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 from .detectors import Analysis, Finding, Settings, analyze
 

@@ -17,7 +17,7 @@ from .baseline import Baseline
 from .capture import CaptureError, packets_from_bytes, read_packets, read_pcap_format
 from .config import PROFILES, settings_for
 from .detectors import Analysis, Finding, Settings, analyze
-from .report import format_table, summary_line, to_json, to_markdown, to_sarif
+from .report import format_table, summary_line, to_html, to_json, to_markdown, to_sarif
 from .samples import clean_capture, demo_capture
 
 DEFAULT_MAX_PACKETS = 1_000_000
@@ -56,7 +56,10 @@ def _build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("analyze", help="analyze one or more captures")
     run.add_argument("captures", nargs="+", metavar="CAPTURE", help=".pcap, .pcapng or .gz file")
     run.add_argument(
-        "--format", choices=["text", "json", "sarif"], default="text", help="output format (default text)"
+        "--format",
+        choices=["text", "json", "sarif", "html"],
+        default="text",
+        help="output format (default text)",
     )
     run.add_argument("--json", metavar="PATH", help="write JSON report ('-' for stdout)")
     run.add_argument(
@@ -66,6 +69,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="hide findings below this severity (default low)",
     )
     run.add_argument("--markdown", metavar="PATH", help="write a Markdown report")
+    run.add_argument("--out", metavar="PATH", help="write the HTML report to this file")
     run.add_argument(
         "--profile", choices=PROFILES, default="balanced", help="threshold profile (default balanced)"
     )
@@ -287,6 +291,13 @@ def _run_analyze(args: argparse.Namespace) -> int:
     if args.format == "sarif":
         uri = args.captures[0] if args.captures else "input.pcap"
         print(to_sarif(analysis, uri))
+    if args.format == "html":
+        payload = to_html(analysis, args.captures[0] if args.captures else "capture")
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as handle:
+                handle.write(payload + "\n")
+        else:
+            print(payload)
     if args.markdown:
         with open(args.markdown, "w", encoding="utf-8") as handle:
             handle.write(to_markdown(analysis))

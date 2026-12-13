@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] - 2026-12-13
+
+### Added
+
+- `--format html` self-contained report.
+- `--out` to write the HTML report to a file.
+
 ## [0.7.0] - 2026-12-13
 
 ### Added
