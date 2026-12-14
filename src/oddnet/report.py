@@ -11,7 +11,7 @@ from typing import List, Optional
 
 from . import __version__
 from .detectors import Analysis, Finding
-from .flows import is_internal
+from .flows import Flow, is_internal
 
 
 def _utc(ts: float) -> str:
@@ -204,6 +204,146 @@ def summarize_ports(records: object) -> list[dict]:
     return result
 
 
+def summarize_flows(flows: object) -> list[dict]:
+    """Normalize and aggregate flow records.
+
+    Accepts an ``Analysis``, a mapping of flows, a list of ``Flow`` objects or
+    records, or ``None``.  Empty captures, a single packet and flows without a
+    response are handled gracefully.
+    """
+    if flows is None:
+        flows = []
+    if hasattr(flows, "flows") and not isinstance(flows, (list, tuple, dict)):
+        flows = flows.flows
+    if isinstance(flows, dict):
+        flows = list(flows.values())
+    if isinstance(flows, (str, int, float, bool)):
+        flows = [flows]
+    if not isinstance(flows, list):
+        try:
+            flows = list(flows)
+        except TypeError:
+            flows = [flows]
+
+    flow_objects = []
+    for item in flows:
+        if isinstance(item, Flow):
+            flow_objects.append(item)
+        elif isinstance(item, dict):
+            flow_objects.append(item)
+        else:
+            continue
+
+    keys = set()
+    for item in flow_objects:
+        if isinstance(item, Flow):
+            keys.add((item.src, item.dst, item.sport, item.dport, item.proto))
+        else:
+            src = _record_value(item, ("src", "source", "from"), "")
+            dst = _record_value(item, ("dst", "destination", "to"), "")
+            sport = _record_value(item, ("sport", "src_port", "source_port"), 0)
+            dport = _record_value(item, ("dport", "dst_port", "destination_port", "port"), 0)
+            proto = _record_value(item, ("proto", "protocol"), "")
+            keys.add(
+                (
+                    str(src),
+                    str(dst),
+                    int(sport) if str(sport).isdigit() else 0,
+                    int(dport) if str(dport).isdigit() else 0,
+                    str(proto).lower(),
+                )
+            )
+
+    result: list[dict] = []
+    for item in flow_objects:
+        if isinstance(item, Flow):
+            src = item.src
+            dst = item.dst
+            sport = item.sport
+            dport = item.dport
+            proto = item.proto
+            packets = item.packets
+            byte_count = item.bytes
+            first = item.first_seen
+            last = item.last_seen
+            flags = item.tcp_flags
+            incomplete = item.incomplete
+        else:
+            src = _record_value(item, ("src", "source", "from"), "")
+            dst = _record_value(item, ("dst", "destination", "to"), "")
+            sport = _record_value(item, ("sport", "src_port", "source_port"), 0)
+            dport = _record_value(item, ("dport", "dst_port", "destination_port", "port"), 0)
+            proto = _record_value(item, ("proto", "protocol"), "")
+            packets = _record_value(item, ("packets", "count"), 1)
+            byte_count = _record_value(item, ("bytes", "size", "length"), 0)
+            first = _record_value(item, ("first_seen", "first", "start"), 0.0)
+            last = _record_value(item, ("last_seen", "last", "end"), 0.0)
+            flags = _record_value(item, ("tcp_flags", "flags"), 0)
+            incomplete = _record_value(item, ("incomplete",), False)
+
+        try:
+            sport_int = int(sport)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            sport_int = 0
+        try:
+            dport_int = int(dport)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            dport_int = 0
+        try:
+            packets_int = int(packets)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            packets_int = 0
+        try:
+            bytes_int = int(byte_count)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            bytes_int = 0
+        try:
+            first_f = float(first)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            first_f = 0.0
+        try:
+            last_f = float(last)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            last_f = 0.0
+        try:
+            flags_int = int(flags)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            flags_int = 0
+
+        reverse_key = (str(dst), str(src), dport_int, sport_int, str(proto).lower())
+        one_way = reverse_key not in keys
+
+        result.append(
+            {
+                "src": str(src) if src is not None else "",
+                "dst": str(dst) if dst is not None else "",
+                "sport": sport_int,
+                "dport": dport_int,
+                "proto": str(proto).lower() if proto is not None else "",
+                "packets": packets_int,
+                "bytes": bytes_int,
+                "first_seen": first_f,
+                "last_seen": last_f,
+                "duration": round(max(0.0, last_f - first_f), 3),
+                "tcp_flags": flags_int,
+                "incomplete": bool(incomplete),
+                "one_way": one_way,
+            }
+        )
+
+    result.sort(
+        key=lambda item: (
+            -item["bytes"],
+            item["src"],
+            item["dst"],
+            item["sport"],
+            item["dport"],
+            item["proto"],
+        )
+    )
+    return result
+
+
 def _port_summary(analysis: Analysis) -> list[dict]:
     records: list = []
     for packet in analysis.packets:
@@ -229,6 +369,10 @@ def _port_summary(analysis: Analysis) -> list[dict]:
             }
         )
     return summarize_ports(records)
+
+
+def _flow_summary(analysis: Analysis) -> list[dict]:
+    return summarize_flows(analysis.flows)
 
 
 def _host_summary(analysis: Analysis) -> list:
@@ -258,7 +402,7 @@ def to_dict(analysis: Analysis) -> dict:
     for finding in analysis.findings:
         counts[finding.confidence] += 1
     return {
-        "schema_version": 4,
+        "schema_version": 5,
         "tool": {"name": "oddnet", "version": __version__},
         "capture": {
             "packets": len(analysis.packets),
@@ -272,6 +416,7 @@ def to_dict(analysis: Analysis) -> dict:
         "counts": counts,
         "hosts": _host_summary(analysis),
         "ports": _port_summary(analysis),
+        "flows": _flow_summary(analysis),
         "findings": [finding.to_dict() for finding in analysis.findings],
     }
 

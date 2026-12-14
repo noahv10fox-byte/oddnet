@@ -211,8 +211,8 @@ Example JSON (truncated):
 
 ```json
 {
-  "schema_version": 4,
-  "tool": { "name": "oddnet", "version": "0.12.0" },
+  "schema_version": 5,
+  "tool": { "name": "oddnet", "version": "0.13.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "hosts": [
@@ -220,6 +220,9 @@ Example JSON (truncated):
   ],
   "ports": [
     { "host": "10.0.0.53", "port": 5355, "proto": "udp", "packets": 1, "bytes": 120, "flows": 1 }
+  ],
+  "flows": [
+    { "src": "10.0.0.10", "dst": "93.184.216.34", "sport": 40000, "dport": 443, "proto": "tcp", "packets": 3, "bytes": 120, "duration": 0.02, "one_way": true }
   ],
   "findings": [
     {

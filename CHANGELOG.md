@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.13.0] - 2026-12-14
+
+### Added
+
+- Per-flow traffic summary (`flows`) in the JSON report, including one-way detection.
+- `schema_version` 5 in JSON output.
+- `summarize_flows` helper for normalized flow records.
+
 ## [0.12.0] - 2026-12-13
 
 ### Added
