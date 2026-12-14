@@ -7,7 +7,7 @@ import ipaddress
 import json
 from collections import Counter
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from . import __version__
 from .detectors import Analysis, Finding
@@ -204,28 +204,30 @@ def summarize_ports(records: object) -> list[dict]:
     return result
 
 
-def summarize_flows(flows: object) -> list[dict]:
+def summarize_flows(flows: Any) -> list[dict]:
     """Normalize and aggregate flow records.
 
     Accepts an ``Analysis``, a mapping of flows, a list of ``Flow`` objects or
     records, or ``None``.  Empty captures, a single packet and flows without a
     response are handled gracefully.
     """
-    if flows is None:
-        flows = []
-    if hasattr(flows, "flows") and not isinstance(flows, (list, tuple, dict)):
-        flows = flows.flows
-    if isinstance(flows, dict):
-        flows = list(flows.values())
-    if isinstance(flows, (str, int, float, bool)):
-        flows = [flows]
-    if not isinstance(flows, list):
+    items: Any = [] if flows is None else flows
+    if hasattr(items, "flows") and not isinstance(items, (list, tuple, dict)):
+        items = items.flows
+    if isinstance(items, dict):
+        items = list(items.values())  # type: ignore[union-attr]
+    if isinstance(items, (str, int, float, bool)):
+        items = [items]
+    if not isinstance(items, list):
         try:
-            flows = list(flows)
+            items = list(items)  # type: ignore[arg-type]
         except TypeError:
-            flows = [flows]
+            items = [items]
+    flows = items
+    if not isinstance(flows, list):
+        flows = []
 
-    flow_objects = []
+    flow_objects: list[Any] = []
     for item in flows:
         if isinstance(item, Flow):
             flow_objects.append(item)
