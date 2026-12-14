@@ -250,8 +250,8 @@ def summarize_flows(flows: Any) -> list[dict]:
                 (
                     str(src),
                     str(dst),
-                    int(sport) if str(sport).isdigit() else 0,
-                    int(dport) if str(dport).isdigit() else 0,
+                    int(str(sport)) if str(sport).isdigit() else 0,
+                    int(str(dport)) if str(dport).isdigit() else 0,
                     str(proto).lower(),
                 )
             )
@@ -276,12 +276,12 @@ def summarize_flows(flows: Any) -> list[dict]:
             sport = _record_value(item, ("sport", "src_port", "source_port"), 0)
             dport = _record_value(item, ("dport", "dst_port", "destination_port", "port"), 0)
             proto = _record_value(item, ("proto", "protocol"), "")
-            packets = _record_value(item, ("packets", "count"), 1)
-            byte_count = _record_value(item, ("bytes", "size", "length"), 0)
-            first = _record_value(item, ("first_seen", "first", "start"), 0.0)
-            last = _record_value(item, ("last_seen", "last", "end"), 0.0)
-            flags = _record_value(item, ("tcp_flags", "flags"), 0)
-            incomplete = _record_value(item, ("incomplete",), False)
+            packets = _record_value(item, ("packets", "count"), 1)  # type: ignore[assignment]
+            byte_count = _record_value(item, ("bytes", "size", "length"), 0)  # type: ignore[assignment]
+            first = _record_value(item, ("first_seen", "first", "start"), 0.0)  # type: ignore[assignment]
+            last = _record_value(item, ("last_seen", "last", "end"), 0.0)  # type: ignore[assignment]
+            flags = _record_value(item, ("tcp_flags", "flags"), 0)  # type: ignore[assignment]
+            incomplete = _record_value(item, ("incomplete",), False)  # type: ignore[assignment]
 
         try:
             sport_int = int(sport)  # type: ignore[call-overload]
