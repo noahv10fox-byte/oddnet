@@ -346,6 +346,145 @@ def summarize_flows(flows: Any) -> list[dict]:
     return result
 
 
+def summarize_conversations(flows: Any) -> list[dict]:
+    """Normalize and aggregate conversation records (host pairs).
+
+    Accepts an ``Analysis``, a mapping of flows, a list of ``Flow`` objects or
+    records, or ``None``.  Flows in both directions are merged into one
+    conversation per host pair.  Empty captures, a single packet, flows without
+    a response and repeated timestamps are handled gracefully.
+    """
+    items: Any = [] if flows is None else flows
+    if hasattr(items, "flows") and not isinstance(items, (list, tuple, dict)):
+        items = items.flows
+    if isinstance(items, dict):
+        items = list(items.values())  # type: ignore[union-attr]
+    if isinstance(items, (str, int, float, bool)):
+        items = [items]
+    if not isinstance(items, list):
+        try:
+            items = list(items)  # type: ignore[arg-type]
+        except TypeError:
+            items = [items]
+    flows_list = items if isinstance(items, list) else []
+    if not isinstance(flows_list, list):
+        flows_list = []
+
+    flow_items: list[Any] = []
+    for item in flows_list:
+        if isinstance(item, Flow):
+            flow_items.append(item)
+        elif isinstance(item, dict):
+            flow_items.append(item)
+        else:
+            continue
+
+    buckets: dict[tuple[str, str], dict] = {}
+    directions: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    protocols: dict[tuple[str, str], set[str]] = {}
+
+    for item in flow_items:
+        if isinstance(item, Flow):
+            src = item.src
+            dst = item.dst
+            packets = item.packets
+            byte_count = item.bytes
+            first = item.first_seen
+            last = item.last_seen
+            flags = item.tcp_flags
+            incomplete = item.incomplete
+            proto = item.proto
+        else:
+            src = _record_value(item, ("src", "source", "from"), "")  # type: ignore[assignment]
+            dst = _record_value(item, ("dst", "destination", "to"), "")  # type: ignore[assignment]
+            packets = _record_value(item, ("packets", "count"), 1)  # type: ignore[assignment]
+            byte_count = _record_value(item, ("bytes", "size", "length"), 0)  # type: ignore[assignment]
+            first = _record_value(item, ("first_seen", "first", "start"), 0.0)  # type: ignore[assignment]
+            last = _record_value(item, ("last_seen", "last", "end"), 0.0)  # type: ignore[assignment]
+            flags = _record_value(item, ("tcp_flags", "flags"), 0)  # type: ignore[assignment]
+            incomplete = _record_value(item, ("incomplete",), False)  # type: ignore[assignment]
+            proto = _record_value(item, ("proto", "protocol"), "")  # type: ignore[assignment]
+
+        try:
+            packets_int = int(packets)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            packets_int = 0
+        try:
+            bytes_int = int(byte_count)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            bytes_int = 0
+        try:
+            first_f = float(first)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            first_f = 0.0
+        try:
+            last_f = float(last)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            last_f = 0.0
+        try:
+            flags_int = int(flags)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            flags_int = 0
+
+        a = str(src) if src is not None else ""
+        b = str(dst) if dst is not None else ""
+        if a > b:
+            a, b = b, a
+        key = (a, b)
+        bucket = buckets.get(key)
+        if bucket is None:
+            bucket = {
+                "src": a,
+                "dst": b,
+                "packets": 0,
+                "bytes": 0,
+                "flows": 0,
+                "first_seen": first_f,
+                "last_seen": last_f,
+                "tcp_flags": 0,
+                "incomplete": False,
+            }
+            buckets[key] = bucket
+            directions[key] = set()
+            protocols[key] = set()
+        bucket["packets"] += packets_int
+        bucket["bytes"] += bytes_int
+        bucket["flows"] += 1
+        bucket["first_seen"] = min(bucket["first_seen"], first_f)
+        bucket["last_seen"] = max(bucket["last_seen"], last_f)
+        bucket["tcp_flags"] |= flags_int
+        bucket["incomplete"] = bool(bucket["incomplete"] or incomplete)
+        directions[key].add((str(src), str(dst)))
+        protocols[key].add(str(proto).lower() if proto is not None else "")
+
+    result: list[dict] = []
+    for key, bucket in buckets.items():
+        first_f = float(bucket["first_seen"])
+        last_f = float(bucket["last_seen"])
+        protos = sorted(p for p in protocols[key] if p not in ("", None))
+        proto_text = protos[0] if len(protos) == 1 else ("/".join(protos) if protos else "")
+        one_way = len(directions[key]) <= 1
+        result.append(
+            {
+                "src": bucket["src"],
+                "dst": bucket["dst"],
+                "proto": proto_text,
+                "packets": bucket["packets"],
+                "bytes": bucket["bytes"],
+                "flows": bucket["flows"],
+                "first_seen": first_f,
+                "last_seen": last_f,
+                "duration": round(max(0.0, last_f - first_f), 3),
+                "tcp_flags": bucket["tcp_flags"],
+                "incomplete": bool(bucket["incomplete"]),
+                "one_way": bool(one_way),
+            }
+        )
+
+    result.sort(key=lambda item: (-item["bytes"], item["src"], item["dst"]))
+    return result
+
+
 def _port_summary(analysis: Analysis) -> list[dict]:
     records: list = []
     for packet in analysis.packets:
@@ -377,6 +516,10 @@ def _flow_summary(analysis: Analysis) -> list[dict]:
     return summarize_flows(analysis.flows)
 
 
+def _conversation_summary(analysis: Analysis) -> list[dict]:
+    return summarize_conversations(analysis.flows)
+
+
 def _host_summary(analysis: Analysis) -> list:
     packets_by_host: Counter[str] = Counter()
     bytes_by_host: Counter[str] = Counter()
@@ -404,7 +547,7 @@ def to_dict(analysis: Analysis) -> dict:
     for finding in analysis.findings:
         counts[finding.confidence] += 1
     return {
-        "schema_version": 5,
+        "schema_version": 6,
         "tool": {"name": "oddnet", "version": __version__},
         "capture": {
             "packets": len(analysis.packets),
@@ -419,6 +562,10 @@ def to_dict(analysis: Analysis) -> dict:
         "hosts": _host_summary(analysis),
         "ports": _port_summary(analysis),
         "flows": _flow_summary(analysis),
+        "conversations": _conversation_summary(analysis),
+        "sessions": _conversation_summary(analysis),
+        "host_pairs": _conversation_summary(analysis),
+        "pairs": _conversation_summary(analysis),
         "findings": [finding.to_dict() for finding in analysis.findings],
     }
 
@@ -584,3 +731,9 @@ def to_html(analysis: Analysis, capture: str = "capture") -> str:
         findings_table,
         incomplete_table,
     )
+
+
+# Backwards/alternative names for the same aggregation.
+summarize_sessions = summarize_conversations
+summarize_host_pairs = summarize_conversations
+summarize_pairs = summarize_conversations

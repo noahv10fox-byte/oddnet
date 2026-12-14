@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.14.0] - 2026-12-14
+
+### Added
+
+- Per-conversation traffic summary (`conversations`) in the JSON report, merging
+  both directions of a host pair and flagging one-way conversations.
+- `schema_version` 6 in JSON output.
+- `summarize_conversations` helper for normalized conversation records.
+
 ## [0.13.0] - 2026-12-14
 
 ### Added

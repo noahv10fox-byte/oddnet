@@ -207,12 +207,15 @@ in the evidence. A gap never hides a finding silently; it only lowers it.
   fingerprint per finding.
 - `--markdown` writes a table for a ticket or a pull request.
 
+- JSON now includes a `conversations` summary: one entry per host pair, merging
+  both directions, with `one_way` set when only one side spoke.
+
 Example JSON (truncated):
 
 ```json
 {
-  "schema_version": 5,
-  "tool": { "name": "oddnet", "version": "0.13.0" },
+  "schema_version": 6,
+  "tool": { "name": "oddnet", "version": "0.14.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "hosts": [
@@ -223,6 +226,9 @@ Example JSON (truncated):
   ],
   "flows": [
     { "src": "10.0.0.10", "dst": "93.184.216.34", "sport": 40000, "dport": 443, "proto": "tcp", "packets": 3, "bytes": 120, "duration": 0.02, "one_way": true }
+  ],
+  "conversations": [
+    { "src": "10.0.0.10", "dst": "93.184.216.34", "proto": "tcp", "packets": 3, "bytes": 120, "flows": 1, "duration": 0.02, "one_way": true }
   ],
   "findings": [
     {

@@ -77,7 +77,7 @@ def test_deterministic_output():
 
 def test_host_summary_lists_talker():
     data = to_dict(_run(_udp_unusual()))
-    assert data["schema_version"] == 5
+    assert data["schema_version"] == 6
     hosts = data["hosts"]
     assert len(hosts) == 1
     assert hosts[0]["host"] == "10.0.0.10"
