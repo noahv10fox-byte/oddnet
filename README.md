@@ -34,6 +34,7 @@ packets. Every run is repeatable: the same file gives the same report.
 | `tcp-attempt-repeat` | Many failed TCP handshakes to one external host | 60 |
 | `volume-outlier` | A flow far larger than the host baseline or the median | 55-95 |
 | `icmp-tunnel` | Many large ICMP packets to one destination | 60-90 |
+| `dns-amplification` | DNS response with many or large answers | 70 |
 
 Scores map to confidence: 75 or more is `high`, 55 or more is `medium`, the
 rest is `low`.
@@ -51,7 +52,7 @@ payloads. It cannot see:
 
 ## What an empty report means
 
-An empty report means **nothing matched these 18 checks**. It does **not**
+An empty report means **nothing matched these 19 checks**. It does **not**
 mean the capture is clean.
 
 ```text

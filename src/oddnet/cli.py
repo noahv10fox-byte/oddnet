@@ -42,6 +42,7 @@ EXPECTED_DETECTORS = {
     "tcp-attempt-repeat",
     "volume-outlier",
     "icmp-tunnel",
+    "dns-amplification",
 }
 
 

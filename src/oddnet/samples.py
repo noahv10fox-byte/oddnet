@@ -252,7 +252,7 @@ def demo_records() -> List[Tuple[float, bytes]]:
                         "10.0.0.53",
                         "10.0.0.12",
                         17,
-                        udp(53, 50000 + index, dns_response(name, 16, b"A" * 200)),
+                        udp(53, 50000 + index, dns_response(name, 16, b"A" * 1024)),
                     )
                 ),
             )

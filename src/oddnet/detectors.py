@@ -40,6 +40,7 @@ DETECTOR_NAMES = (
     "tcp-attempt-repeat",
     "volume-outlier",
     "icmp-tunnel",
+    "dns-amplification",
 )
 
 HTTP_PORTS = {80, 8000, 8008, 8080, 8081, 8888, 3128}
@@ -232,6 +233,7 @@ def analyze(
     findings += _tcp_attempt_repeat(flows, settings)
     findings += _volume_outlier(flows, settings, baseline)
     findings += _icmp_tunnel(packet_list, settings)
+    findings += _dns_amplification(packet_list, flows, settings)
 
     for finding in findings:
         flow = flows.get((finding.src, finding.dst, finding.sport, finding.dport, finding.proto))
@@ -1285,6 +1287,39 @@ def _icmp_tunnel(packets: Sequence[Packet], settings: Settings) -> List[Finding]
                 tags=["T1095", "T1048"],
                 first_seen=group[0].ts,
                 last_seen=group[-1].ts,
+            )
+        )
+    return findings
+
+
+def _dns_amplification(
+    packets: Sequence[Packet], flows: Dict[Tuple[str, str, int, int, str], Flow], settings: Settings
+) -> List[Finding]:
+    findings: List[Finding] = []
+    seen: set[Tuple[str, str, int, int]] = set()
+    for src, dst, sport, dport, _proto, ts, message in _iter_dns(packets, flows, only_port=53):
+        if not message.is_response:
+            continue
+        if len(message.answers) < 10 and message.answer_bytes < 1024:
+            continue
+        key = (src, dst, sport, dport)
+        if key in seen:
+            continue
+        seen.add(key)
+        findings.append(
+            Finding(
+                detector="dns-amplification",
+                title="DNS response with many or large answers",
+                score=70,
+                src=src,
+                dst=dst,
+                sport=sport,
+                dport=dport,
+                proto="udp",
+                evidence={"answers": len(message.answers), "answer_bytes": message.answer_bytes},
+                tags=["T1071.004"],
+                first_seen=ts,
+                last_seen=ts,
             )
         )
     return findings

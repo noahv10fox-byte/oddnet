@@ -201,6 +201,23 @@ class StreamingAnalyzer:
             record["max_answer"] = max(record["max_answer"], message.answer_bytes)
             if message.rcode == 3:
                 self.nxdomain[(src, dst)].append(ts)
+            if 53 in (sport, dport) and (len(message.answers) >= 10 or message.answer_bytes >= 1024):
+                self.findings.append(
+                    Finding(
+                        detector="dns-amplification",
+                        title="DNS response with many or large answers",
+                        score=70,
+                        src=src,
+                        dst=dst,
+                        sport=sport,
+                        dport=dport,
+                        proto="udp" if sport == 53 or dport == 53 else "tcp",
+                        evidence={"answers": len(message.answers), "answer_bytes": message.answer_bytes},
+                        tags=["T1071.004"],
+                        first_seen=ts,
+                        last_seen=ts,
+                    )
+                )
             return
         record["queries"] += 1
         record["labels"].add(dns.subdomain(message.qname))
