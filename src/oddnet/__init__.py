@@ -1,9 +1,16 @@
 """oddnet: find unusual traffic in packet captures."""
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"
 
 from .detectors import Analysis, Finding, Settings, analyze
-from .report import summarize_conversations, summarize_flows, summarize_ports
+from .report import (
+    summarize_conversations,
+    summarize_destinations,
+    summarize_flows,
+    summarize_hosts,
+    summarize_ports,
+    summarize_protocols,
+)
 
 __all__ = [
     "Analysis",
@@ -11,7 +18,10 @@ __all__ = [
     "Settings",
     "analyze",
     "summarize_conversations",
+    "summarize_destinations",
     "summarize_flows",
+    "summarize_hosts",
     "summarize_ports",
+    "summarize_protocols",
     "__version__",
 ]

@@ -485,6 +485,360 @@ def summarize_conversations(flows: Any) -> list[dict]:
     return result
 
 
+def summarize_protocols(records: object) -> list[dict]:
+    """Normalize and aggregate protocol records.
+
+    Accepts an ``Analysis``, a list of ``Flow`` objects or records, or
+    ``None``.  Empty captures and unknown protocols are handled gracefully.
+    """
+    items: Any = [] if records is None else records
+    if hasattr(items, "flows") and hasattr(items, "packets") and not isinstance(items, (list, tuple, dict)):
+        # Analysis-like: aggregate from packets and flows.
+        buckets: dict[str, dict] = {}
+        for packet in getattr(items, "packets", []) or []:
+            proto = str(getattr(packet, "proto", "")).lower()
+            bucket = buckets.setdefault(
+                proto,
+                {"proto": proto, "packets": 0, "bytes": 0, "flows": 0, "first_seen": 0.0, "last_seen": 0.0},
+            )
+            bucket["packets"] += 1
+            bucket["bytes"] += int(getattr(packet, "size", 0) or 0)
+            ts = float(getattr(packet, "ts", 0.0) or 0.0)
+            if bucket["first_seen"] == 0.0 and ts:
+                bucket["first_seen"] = ts
+            if ts:
+                bucket["first_seen"] = min(bucket["first_seen"] or ts, ts)
+                bucket["last_seen"] = max(bucket["last_seen"], ts)
+        for flow in (
+            (getattr(items, "flows", {}) or {}).values()
+            if hasattr(getattr(items, "flows", None), "values")
+            else (getattr(items, "flows", []) or [])
+        ):
+            proto = str(getattr(flow, "proto", "")).lower()
+            bucket = buckets.setdefault(
+                proto,
+                {"proto": proto, "packets": 0, "bytes": 0, "flows": 0, "first_seen": 0.0, "last_seen": 0.0},
+            )
+            bucket["flows"] += 1
+            first = float(getattr(flow, "first_seen", 0.0) or 0.0)
+            last = float(getattr(flow, "last_seen", 0.0) or 0.0)
+            if first:
+                bucket["first_seen"] = min(bucket["first_seen"] or first, first)
+            if last:
+                bucket["last_seen"] = max(bucket["last_seen"], last)
+        result = []
+        for bucket in buckets.values():
+            first_f = float(bucket["first_seen"])
+            last_f = float(bucket["last_seen"])
+            result.append(
+                {
+                    "proto": bucket["proto"],
+                    "packets": bucket["packets"],
+                    "bytes": bucket["bytes"],
+                    "flows": bucket["flows"],
+                    "first_seen": first_f,
+                    "last_seen": last_f,
+                    "duration": round(max(0.0, last_f - first_f), 3),
+                }
+            )
+        result.sort(key=lambda item: (-item["bytes"], item["proto"]))
+        return result
+
+    if isinstance(items, dict):
+        items = list(items.values())
+    if isinstance(items, (str, int, float, bool)):
+        items = [items]
+    if not isinstance(items, list):
+        try:
+            items = list(items)
+        except TypeError:
+            items = [items]
+    if not isinstance(items, list):
+        items = []
+
+    buckets = {}
+    for item in items:
+        if isinstance(item, Flow):
+            proto = str(item.proto).lower()
+            packets = item.packets
+            byte_count = item.bytes
+            first = item.first_seen
+            last = item.last_seen
+            is_flow = True
+        elif isinstance(item, dict):
+            proto = str(_record_value(item, ("proto", "protocol"), "")).lower()
+            packets = _record_value(item, ("packets", "count"), None)
+            byte_count = _record_value(item, ("bytes", "size", "length"), 0)
+            first = _record_value(item, ("first_seen", "first", "start"), 0.0)
+            last = _record_value(item, ("last_seen", "last", "end"), 0.0)
+            is_flow = any(k in item for k in ("src", "dst", "source", "destination", "from", "to"))
+            if packets is None:
+                packets = 1 if not is_flow else item.get("packets", 1)
+        else:
+            continue
+        try:
+            packets_int = int(packets)
+        except (TypeError, ValueError):
+            packets_int = 0
+        try:
+            bytes_int = int(byte_count)
+        except (TypeError, ValueError):
+            bytes_int = 0
+        try:
+            first_f = float(first)
+        except (TypeError, ValueError):
+            first_f = 0.0
+        try:
+            last_f = float(last)
+        except (TypeError, ValueError):
+            last_f = 0.0
+        bucket = buckets.get(proto)
+        if bucket is None:
+            bucket = {
+                "proto": proto,
+                "packets": 0,
+                "bytes": 0,
+                "flows": 0,
+                "first_seen": 0.0,
+                "last_seen": 0.0,
+            }
+            buckets[proto] = bucket
+        bucket["packets"] += packets_int
+        bucket["bytes"] += bytes_int
+        if is_flow or (isinstance(item, dict) and "flows" in item):
+            flows_val = item.get("flows", 1) if isinstance(item, dict) else 1
+            try:
+                bucket["flows"] += int(flows_val)
+            except (TypeError, ValueError):
+                bucket["flows"] += 1
+        if first_f:
+            bucket["first_seen"] = min(bucket["first_seen"] or first_f, first_f)
+        if last_f:
+            bucket["last_seen"] = max(bucket["last_seen"], last_f)
+
+    result = []
+    for bucket in buckets.values():
+        first_f = float(bucket["first_seen"])
+        last_f = float(bucket["last_seen"])
+        result.append(
+            {
+                "proto": bucket["proto"],
+                "packets": bucket["packets"],
+                "bytes": bucket["bytes"],
+                "flows": bucket["flows"],
+                "first_seen": first_f,
+                "last_seen": last_f,
+                "duration": round(max(0.0, last_f - first_f), 3),
+            }
+        )
+    result.sort(key=lambda item: (-item["bytes"], item["proto"]))
+    return result
+
+
+def summarize_hosts(records: object) -> list[dict]:
+    """Normalize and aggregate per-source-host records."""
+    items: Any = [] if records is None else records
+    if hasattr(items, "packets") and hasattr(items, "flows") and not isinstance(items, (list, tuple, dict)):
+        return [dict(item) for item in _host_summary(items)]
+    if isinstance(items, dict):
+        items = list(items.values())
+    if isinstance(items, (str, int, float, bool)):
+        items = [items]
+    if not isinstance(items, list):
+        try:
+            items = list(items)
+        except TypeError:
+            items = [items]
+    if not isinstance(items, list):
+        items = []
+    buckets: dict[str, dict] = {}
+    for item in items:
+        if isinstance(item, Flow):
+            host = item.src
+            packets = item.packets
+            byte_count = item.bytes
+            flows = 1
+            first = item.first_seen
+            last = item.last_seen
+        elif isinstance(item, dict):
+            host = _record_value(item, ("host", "src", "source", "from", "address", "ip"), "")
+            packets = _record_value(item, ("packets", "count"), 1)
+            byte_count = _record_value(item, ("bytes", "size", "length"), 0)
+            flows = _record_value(item, ("flows",), 0)
+            first = _record_value(item, ("first_seen", "first", "start"), 0.0)
+            last = _record_value(item, ("last_seen", "last", "end"), 0.0)
+            if not isinstance(flows, int) or flows == 0:
+                flows = 1 if any(k in item for k in ("src", "source", "from")) else 0
+        else:
+            continue
+        host = "" if host is None else str(host)
+        try:
+            packets_int = int(packets)
+        except (TypeError, ValueError):
+            packets_int = 0
+        try:
+            bytes_int = int(byte_count)
+        except (TypeError, ValueError):
+            bytes_int = 0
+        try:
+            flows_int = int(flows)
+        except (TypeError, ValueError):
+            flows_int = 0
+        try:
+            first_f = float(first)
+        except (TypeError, ValueError):
+            first_f = 0.0
+        try:
+            last_f = float(last)
+        except (TypeError, ValueError):
+            last_f = 0.0
+        bucket = buckets.get(host)
+        if bucket is None:
+            bucket = {
+                "host": host,
+                "packets": 0,
+                "bytes": 0,
+                "flows": 0,
+                "first_seen": 0.0,
+                "last_seen": 0.0,
+                "internal": None,
+            }
+            buckets[host] = bucket
+        bucket["packets"] += packets_int
+        bucket["bytes"] += bytes_int
+        bucket["flows"] += flows_int
+        if first_f:
+            bucket["first_seen"] = min(bucket["first_seen"] or first_f, first_f)
+        if last_f:
+            bucket["last_seen"] = max(bucket["last_seen"], last_f)
+    result = []
+    for bucket in buckets.values():
+        if bucket["internal"] is None:
+            try:
+                from .flows import is_internal
+
+                bucket["internal"] = is_internal(bucket["host"])
+            except Exception:
+                bucket["internal"] = False
+        first_f = float(bucket["first_seen"])
+        last_f = float(bucket["last_seen"])
+        result.append(
+            {
+                "host": bucket["host"],
+                "packets": bucket["packets"],
+                "bytes": bucket["bytes"],
+                "flows": bucket["flows"],
+                "first_seen": first_f,
+                "last_seen": last_f,
+                "duration": round(max(0.0, last_f - first_f), 3),
+                "internal": bool(bucket["internal"]),
+            }
+        )
+    result.sort(key=lambda item: (-item["bytes"], item["host"]))
+    return result
+
+
+def summarize_destinations(records: object) -> list[dict]:
+    """Normalize and aggregate per-destination-host records."""
+    items: Any = [] if records is None else records
+    if isinstance(items, dict):
+        items = list(items.values())
+    if isinstance(items, (str, int, float, bool)):
+        items = [items]
+    if not isinstance(items, list):
+        try:
+            items = list(items)
+        except TypeError:
+            items = [items]
+    if not isinstance(items, list):
+        items = []
+    buckets: dict[str, dict] = {}
+    for item in items:
+        if isinstance(item, Flow):
+            host = item.dst
+            packets = item.packets
+            byte_count = item.bytes
+            flows = 1
+            first = item.first_seen
+            last = item.last_seen
+        elif isinstance(item, dict):
+            host = _record_value(item, ("host", "dst", "destination", "to", "address", "ip"), "")
+            packets = _record_value(item, ("packets", "count"), 1)
+            byte_count = _record_value(item, ("bytes", "size", "length"), 0)
+            flows = _record_value(item, ("flows",), 0)
+            first = _record_value(item, ("first_seen", "first", "start"), 0.0)
+            last = _record_value(item, ("last_seen", "last", "end"), 0.0)
+            if not isinstance(flows, int) or flows == 0:
+                flows = 1 if any(k in item for k in ("dst", "destination", "to")) else 0
+        else:
+            continue
+        host = "" if host is None else str(host)
+        try:
+            packets_int = int(packets)
+        except (TypeError, ValueError):
+            packets_int = 0
+        try:
+            bytes_int = int(byte_count)
+        except (TypeError, ValueError):
+            bytes_int = 0
+        try:
+            flows_int = int(flows)
+        except (TypeError, ValueError):
+            flows_int = 0
+        try:
+            first_f = float(first)
+        except (TypeError, ValueError):
+            first_f = 0.0
+        try:
+            last_f = float(last)
+        except (TypeError, ValueError):
+            last_f = 0.0
+        bucket = buckets.get(host)
+        if bucket is None:
+            bucket = {
+                "host": host,
+                "packets": 0,
+                "bytes": 0,
+                "flows": 0,
+                "first_seen": 0.0,
+                "last_seen": 0.0,
+                "internal": None,
+            }
+            buckets[host] = bucket
+        bucket["packets"] += packets_int
+        bucket["bytes"] += bytes_int
+        bucket["flows"] += flows_int
+        if first_f:
+            bucket["first_seen"] = min(bucket["first_seen"] or first_f, first_f)
+        if last_f:
+            bucket["last_seen"] = max(bucket["last_seen"], last_f)
+    result = []
+    for bucket in buckets.values():
+        if bucket["internal"] is None:
+            try:
+                from .flows import is_internal
+
+                bucket["internal"] = is_internal(bucket["host"])
+            except Exception:
+                bucket["internal"] = False
+        first_f = float(bucket["first_seen"])
+        last_f = float(bucket["last_seen"])
+        result.append(
+            {
+                "host": bucket["host"],
+                "packets": bucket["packets"],
+                "bytes": bucket["bytes"],
+                "flows": bucket["flows"],
+                "first_seen": first_f,
+                "last_seen": last_f,
+                "duration": round(max(0.0, last_f - first_f), 3),
+                "internal": bool(bucket["internal"]),
+            }
+        )
+    result.sort(key=lambda item: (-item["bytes"], item["host"]))
+    return result
+
+
 def _port_summary(analysis: Analysis) -> list[dict]:
     records: list = []
     for packet in analysis.packets:
@@ -514,6 +868,10 @@ def _port_summary(analysis: Analysis) -> list[dict]:
 
 def _flow_summary(analysis: Analysis) -> list[dict]:
     return summarize_flows(analysis.flows)
+
+
+def _protocol_summary(analysis: Analysis) -> list[dict]:
+    return summarize_protocols(analysis)
 
 
 def _conversation_summary(analysis: Analysis) -> list[dict]:
@@ -547,7 +905,7 @@ def to_dict(analysis: Analysis) -> dict:
     for finding in analysis.findings:
         counts[finding.confidence] += 1
     return {
-        "schema_version": 6,
+        "schema_version": 7,
         "tool": {"name": "oddnet", "version": __version__},
         "capture": {
             "packets": len(analysis.packets),
@@ -560,6 +918,8 @@ def to_dict(analysis: Analysis) -> dict:
         },
         "counts": counts,
         "hosts": _host_summary(analysis),
+        "destinations": summarize_destinations(analysis.flows),
+        "protocols": _protocol_summary(analysis),
         "ports": _port_summary(analysis),
         "flows": _flow_summary(analysis),
         "conversations": _conversation_summary(analysis),

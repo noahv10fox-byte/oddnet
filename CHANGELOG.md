@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.15.0] - 2026-12-15
+
+### Added
+
+- Per-protocol traffic summary (`protocols`) in the JSON report.
+- Per-destination host summary (`destinations`) in the JSON report.
+- Public `summarize_protocols`, `summarize_hosts` and `summarize_destinations` helpers.
+- `schema_version` 7 in JSON output.
+
 ## [0.14.0] - 2026-12-14
 
 ### Added
