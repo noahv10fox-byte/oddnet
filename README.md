@@ -1,7 +1,5 @@
 # oddnet
 
-![oddnet output](docs/demo.png)
-
 **Find unusual traffic in packet captures.**
 
 `oddnet` reads a `.pcap` or `.pcapng` file, reassembles TCP streams and IP
@@ -17,60 +15,27 @@ packets. Every run is repeatable: the same file gives the same report.
 | Detector | What it flags | Score |
 | --- | --- | --- |
 | `port-mismatch` | HTTP on 443, TLS on 80, TLS on an odd port, SSH outside 22 | 30-65 |
-| `dns-tunnel` | Long or high-entropy labels, many subdomains, TXT/NULL queries, large answers, long average label, labels per query, high TXT ratio | 55-100 |
+| `dns-tunnel` | Long or high-entropy labels, many subdomains, TXT/NULL queries, large answers, high TXT ratio | 55-100 |
 | `dns-unusual-port` | A DNS message on a port other than 53 | 70 |
 | `dns-nxdomain` | A burst of NXDOMAIN answers to one client (DGA-like) | 70-80 |
+| `dns-amplification` | A DNS response with 10 or more answers, or one answer of 1024 bytes or more | 70 |
 | `scan` | One host sends SYN to many ports or many hosts, with few answers | 55-95 |
 | `arp-spoof` | One IP claimed by two or more MAC addresses | 85 |
 | `arp-flood` | Most ARP packets in the capture come from one MAC | 60-70 |
-| `cleartext-credentials` | HTTP Basic auth, HTTP password fields, FTP USER/PASS | 60-70 |
+| `cleartext-credentials` | Cleartext logins in HTTP headers or bodies, FTP login commands | 60-70 |
 | `cleartext-protocol` | Telnet, FTP, SMTP, POP3, IMAP, rlogin without TLS | 45-60 |
 | `suspicious-port` | Traffic to ports used by backdoors, IRC bots, Tor and SOCKS | 60-70 |
 | `tcp-anomaly` | NULL scan, XMAS scan, SYN+FIN packets | 75-80 |
 | `http-anomaly` | Executable download, scripted client, request to a bare IP | 45-70 |
 | `tls-anomaly` | ClientHello without SNI, SNI that is an IP address or random text | 55-65 |
-| `beacon` | Regular TCP connections to one destination (low jitter, size homogeneity, repeated destination) | 55-70 |
+| `beacon` | Regular TCP connections to one destination | 55-70 |
 | `tcp-estab-repeat` | Many small completed TCP flows to one external host | 60 |
 | `tcp-attempt-repeat` | Many failed TCP handshakes to one external host | 60 |
 | `volume-outlier` | A flow far larger than the host baseline or the median | 55-95 |
 | `icmp-tunnel` | Many large ICMP packets to one destination | 60-90 |
-| `dns-amplification` | DNS response with many or large answers | 70 |
 
 Scores map to confidence: 75 or more is `high`, 55 or more is `medium`, the
 rest is `low`.
-
-## What it does not see
-
-No tool detects everything. `oddnet` sees packet headers and cleartext
-payloads. It cannot see:
-
-- The contents of TLS, SSH or other encrypted sessions.
-- Files, memory, processes or registry changes on a host.
-- Malware that uses a covert channel the detectors do not model.
-- Attacks that only appear over weeks of baseline traffic. The baseline is
-  per host and per capture; it does not learn on its own.
-
-## What an empty report means
-
-An empty report means **nothing matched these 19 checks**. It does **not**
-mean the capture is clean.
-
-```text
-$ oddnet analyze quiet.pcap
-No findings above the score threshold.
-```
-
-Read it as: "no rule fired on this file". It does not prove that the hosts are
-clean, that the traffic is benign, or that no data left the network. Common
-reasons for an empty report:
-
-- The traffic is encrypted and nothing looked unusual in the headers.
-- The attack is new, or it is small enough to stay under every threshold.
-- The capture is short. Beaconing needs 10 connections; scans need 10 ports
-  or hosts; a baseline needs a long, normal capture.
-- The capture was truncated by `--max-packets` (the tool warns on stderr).
-
-Treat the report as a list of leads, never as a verdict.
 
 ## Install
 
@@ -121,14 +86,10 @@ oddnet selftest
 oddnet demo --out suspicious.pcap && oddnet analyze suspicious.pcap
 ```
 
-## Ejemplo real
+## Example output
 
-This is the text output for the CTU Botnet-2 capture (`ctu2.pcap`) from the
-local corpus in [RECALL.md](RECALL.md). The command was:
-
-```sh
-oddnet analyze /tmp/oddnet-corpus/ctu2.pcap --top 5 --fail-on none
-```
+This is the text output for the CTU Botnet-2 capture (`ctu2.pcap`) with
+`--top 5 --fail-on none`:
 
 ```text
 packets: 18522  flows: 1526  data: 2979.8 KB  window: 1970-01-01 00:00:06Z -> 1970-01-04 19:14:50Z
@@ -145,61 +106,40 @@ SCORE  CONF    DETECTOR          FLOW                                         EV
 showing 5 of 10 findings
 ```
 
-The capture also has two `tcp-estab-repeat` findings and three
-`tcp-attempt-repeat` findings. They are below the top 5. The full run is in
-[RECALL.md](RECALL.md).
+An empty report means nothing matched these 19 checks, not that the capture
+is clean. The traffic may be encrypted, the attack may be new, or the capture
+may be short. Treat the report as a list of leads, never as a verdict.
 
 ### Streaming
 
 `--stream` reads one packet at a time and keeps per-flow state only. After
 `--max-flows` live flows (default 5,000) the least recently used flow is
-scored and dropped, so memory stays bounded on a multi-gigabyte capture. A
-synthetic 1.09 GB pcapng with 700,000 short flows peaks at 14.3 MB, inside a
-64 MB budget; the
-numbers are in [bench/RESULTS.md](bench/RESULTS.md). Streaming keeps the same
-detectors, with two differences: TCP streams are merged in arrival order, and
-the median flow size for `volume-outlier` is sampled when a capture has more
-than 200,000 flows. Scan, beacon and DNS aggregates keep at most 10,000
-sources or domains; a capture with more distinct sources than that loses the
-aggregates for the extra sources in streaming mode.
+scored and dropped, so memory stays bounded on a multi-gigabyte capture. Scan,
+beacon and DNS aggregates keep at most 10,000 sources or domains; extra
+sources lose their aggregates in streaming mode.
 
 ### Baseline scoring
 
-Without a baseline, a large flow is compared with the median flow in the same
-capture. With one, it is compared with the same host's average flow, and a
-known periodic destination stops scoring unless its interval changes.
-
-| Case | Reference | Minimum ratio | Score |
-| --- | --- | --- | --- |
-| Host in baseline | host `bytes / flows` | 4 | 55 + 10/10/10/5 |
-| Host not in baseline | median flow bytes | `--volume-ratio` (10) | 55 + 10/10/10/5 |
-
-A flow below 250 KB never scores as a volume outlier. Periodicity needs 10
-connections, a mean interval of 5 seconds or more, and a CV of 0.2 or less.
-The full weights are in [docs/baseline.md](docs/baseline.md).
+With a baseline a large flow is compared with the same host's average flow;
+without one it is compared with the median flow in the capture. Periodicity
+needs 10 connections, a mean interval of 5 seconds or more and a CV of 0.2 or
+less. The full weights are in [docs/baseline.md](docs/baseline.md).
 
 ### Profiles
 
 All thresholds live in `src/oddnet/config.py`. `balanced` is the default.
 
-| Profile | min score | scan | beacon | DNS tunnel | clean-corpus false positives |
-| --- | --- | --- | --- | --- | --- |
-| `strict` | 60 | 15 ports/hosts | 12 events, CV 0.2 | 12 subdomains, 35-char labels | 0 |
-| `balanced` | 40 | 10 ports/hosts | 10 events, CV 0.2 | 10 subdomains, 30-char labels | 0 |
-| `sensitive` | 40 | 6 ports/hosts | 6 events, CV 0.3, 1 s | 5 subdomains, 25-char labels | 0 |
-
-False positives are measured on the five clean Wireshark captures in
-`bench/captures`; `tests/test_profiles.py` fails if a profile drifts. Real
-malware recall is in [RECALL.md](RECALL.md): on labelled CTU flows the TCP
-repeat detectors reach 96.62 % flow-level recall at `balanced` with 100 %
-precision, and `dns-tunnel` finds 2 of 2 tunnels.
+| Profile | min score | scan | beacon | DNS tunnel |
+| --- | --- | --- | --- | --- |
+| `strict` | 60 | 15 ports/hosts | 12 events, CV 0.2 | 12 subdomains, 35-char labels |
+| `balanced` | 40 | 10 ports/hosts | 10 events, CV 0.2 | 10 subdomains, 30-char labels |
+| `sensitive` | 40 | 6 ports/hosts | 6 events, CV 0.3, 1 s | 5 subdomains, 25-char labels |
 
 ### Incomplete flows
 
-A TCP flow with a missing segment, a cap hit or lost segments is marked
-`flow_incomplete`. Its findings are still reported, with one confidence level
-less (a 60 becomes low, not medium) and `incomplete_reason` plus `lost_bytes`
-in the evidence. A gap never hides a finding silently; it only lowers it.
+A TCP flow with a missing segment or lost segments is marked `flow_incomplete`.
+Its findings are still reported, with one confidence level less and
+`incomplete_reason` plus `lost_bytes` in the evidence.
 
 ## Output
 
@@ -207,26 +147,18 @@ in the evidence. A gap never hides a finding silently; it only lowers it.
 - `--json` writes a machine-readable report with evidence and a stable
   fingerprint per finding.
 - `--markdown` writes a table for a ticket or a pull request.
-
-- JSON now includes a `conversations` summary: one entry per host pair, merging
-  both directions, with `one_way` set when only one side spoke.
+- `--format html --out informe.html` writes a self-contained HTML report.
 
 Example JSON (truncated):
 
 ```json
 {
   "schema_version": 7,
-  "tool": { "name": "oddnet", "version": "0.15.0" },
+  "tool": { "name": "oddnet", "version": "0.16.0" },
   "capture": { "packets": 292, "flows": 151, "bytes": 1222710 },
   "counts": { "high": 3, "medium": 15, "low": 0 },
   "hosts": [
     { "host": "10.0.0.10", "packets": 120, "bytes": 48000, "flows": 12, "internal": true }
-  ],
-  "ports": [
-    { "host": "10.0.0.53", "port": 5355, "proto": "udp", "packets": 1, "bytes": 120, "flows": 1 }
-  ],
-  "flows": [
-    { "src": "10.0.0.10", "dst": "93.184.216.34", "sport": 40000, "dport": 443, "proto": "tcp", "packets": 3, "bytes": 120, "duration": 0.02, "one_way": true }
   ],
   "conversations": [
     { "src": "10.0.0.10", "dst": "93.184.216.34", "proto": "tcp", "packets": 3, "bytes": 120, "flows": 1, "duration": 0.02, "one_way": true }
@@ -277,57 +209,17 @@ Exit codes:
 3. **Detect**: each detector looks at packets, flows or reassembled streams.
 4. **Rank**: findings get a score, are de-duplicated per flow, and are sorted.
 
-## IPv6
+## Input formats
 
-`oddnet` lee cabeceras IPv6 de 40 bytes y extrae version, clase de trafico,
-longitud de carga, siguiente cabecera, limite de saltos y direcciones origen y
-destino en forma canonica (minusculas y comprimidas, por ejemplo `::1` y
-`2001:db8::1`).
+`oddnet` detects the format by the file header, not by the extension:
 
-Cabeceras de extension: se siguen las basicas (Hop-by-Hop, Routing, Fragment,
-Destination Options) y se decodifica el protocolo que queda por encima. Un
-flujo IPv6 con TCP o UDP por encima pasa por los mismos detectores que en
-IPv4. Un flujo ICMPv6 se trata como no analizable y no genera hallazgos.
+- `.pcap` (microseconds and nanoseconds, little and big endian).
+- `.pcapng` (Section Header, Interface Description and Enhanced Packet Block;
+  several interfaces and sections per file).
+- `.gz` files that contain a pcap or pcapng.
 
-## Precision and performance
-
-The regression set in `bench/` runs public Wireshark captures and compares the
-detector set with `bench/expected.json`:
-
-```sh
-python bench/run.py
-```
-
-Results and known false positives are in [PRECISION.md](PRECISION.md).
-
-```sh
-python bench/perf.py --packets 100000
-```
-
-On a Windows 11 machine with Python 3.10, a 9.6 MB synthetic capture with
-50,000 packets took 7.04 s in total (0.56 s read, 6.48 s analyze): 1.4 MB/s,
-with 2.9 MB of peak Python allocations. Real captures with many streams are
-slower per byte.
-
-`--max-packets` defaults to 1,000,000. When the limit is reached the tool
-stops and prints a warning on stderr, so a huge file cannot eat all RAM
-without notice.
-
-## Formatos de entrada
-
-`oddnet` detecta el formato por la firma del fichero, no por la extension.
-
-- `.pcap` (microsegundos y nanosegundos, little y big endian).
-- `.pcapng` (Section Header, Interface Description y Enhanced Packet Block;
-  little y big endian). Varios interfaces y varias secciones en un mismo
-  fichero.
-- Ficheros `.gz` con un pcap o pcapng dentro.
-
-No se aceptan: capturas en vivo, formatos de otros analizadores ni bloques
-pcapng que mezclen ordenes de bytes distintos en el mismo fichero (en ese
-caso oddnet avisa y sale con codigo 2). Las interfaces sin bloque de
-descripcion de interfaz o sin resolucion de tiempo se tratan con la
-resolucion por defecto.
+Live capture, other analyzer formats, and pcapng files that mix byte orders
+are not accepted; oddnet reports the error and exits with code 2.
 
 ## Limits
 
@@ -337,8 +229,8 @@ resolucion por defecto.
 - **No long-term learning.** A baseline is a snapshot; it does not update
   itself and it cannot see multi-week drift.
 - **Heuristic scoring.** A high score is a lead, not proof.
-- **TCP reassembly stops at gaps.** A credential split around a missing
-  segment can be missed.
+- **TCP reassembly stops at gaps.** A login split around a missing segment
+  can be missed.
 - **Base domains use a short public-suffix list**, so some domains group
   incorrectly.
 - **Unusual link types are skipped**; Ethernet and raw IP are supported.
@@ -346,111 +238,9 @@ resolucion por defecto.
   reports the error and exits with code 2.
 - **IPv6 extension headers beyond the basic ones are not followed**; the flow
   is left without TCP/UDP ports and produces no finding for those protocols.
-
-### What the CTU run misses
-
-The final CTU run leaves 108 false negatives in the two-direction unit (54 in
-the 5-tuple unit). They are not random:
-
-- **Single flows.** `ctu14` has four destinations with one flow each. A
-  repetition rule cannot flag one connection without flagging normal traffic.
-- **Small groups, including large downloads.** `ctu9a`, `ctu22` and `ctu23`
-  have groups of 1 to 5 flows. Some carry 4 KB to 160 KB from the server; the
-  detector measures the client request, so the download size is not the
-  blocker. The blocker is the minimum of 6 flows. The clean synthetic capture
-  has exactly 5 connections to one host, so lowering the minimum would add a
-  false positive.
-- **Large client requests.** One `ctu2` flow sends more than 2,000 bytes from
-  the client, over the small-request limit.
-
-UDP labels are not measured. Both recall detectors are TCP-only, so the
-`...UDP-Established` and `...UDP-Attempt` rows stay out of the denominator.
-
-## Publicar una version
-
-1. Sube `version` en `pyproject.toml` y `src/oddnet/__init__.py` (y el CHANGELOG).
-2. Commit: `git commit -am "Release vX.Y.Z"`.
-3. Tag: `git tag vX.Y.Z`.
-4. Push del tag: `git push origin vX.Y.Z`.
-
-El workflow `.github/workflows/release.yml` se dispara con el tag, comprueba que la
-version del tag coincide con la de `pyproject.toml`, construye wheel y sdist con
-`python -m build` y los sube a la release con `GITHUB_TOKEN`.
-
-## Uso en CI
-
-Ejemplo de workflow de GitHub Actions:
-
-```yaml
-name: oddnet
-on: [push, pull_request]
-jobs:
-  scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: python -m pip install oddnet
-      - run: oddnet analyze capture.pcap --format sarif --min-severity medium --fail-on high > results.sarif
-      - uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: results.sarif
-```
-
-El workflow sube el SARIF con `upload-sarif` y falla si hay hallazgos altos
-(gracias a `--fail-on high`).
-
-Tabla de exit codes:
-
-| Codigo | Significado |
-| --- | --- |
-| 0 | Ningun hallazgo alcanza `--fail-on` |
-| 1 | Al menos un hallazgo alcanza `--fail-on` |
-| 2 | Argumentos incorrectos, captura ilegible o baseline malo |
-| 3 | La captura no produjo paquetes |
-
-## extract
-
-`oddnet extract <pcap> --out <salida.pcap>` escribe un pcap nuevo con solo los
-paquetes de los flujos que dispararon algun hallazgo. Opciones: `--min-severity`
-y `--only <detector>`. Si no hay hallazgos, no escribe fichero, lo dice y sale 1.
-Si el fichero de salida existe, no lo pisa sin `--force`.
-
-Ejemplo:
-
-```bash
-oddnet extract captura.pcap --out sospechoso.pcap --min-severity medium --force
-```
-
-Limites: con entrada pcapng la salida sale en pcap clasico. Ruta de salida en
-carpeta inexistente o sin permisos de escritura da mensaje claro y exit 2.
-
-## Informe HTML
-
-`oddnet analyze captura.pcap --format html --out informe.html` genera un
-fichero HTML autocontenido (sin CSS ni JS externos, sin red) que se abre con
-doble clic. Incluye resumen, tabla de hallazgos y tabla de flujos no
-analizables con su motivo. Sin hallazgos, el informe lo dice con claridad.
-
-Ejemplo de salida (texto):
-
-```
-<!DOCTYPE html>
-<html>
-  <head><meta charset="utf-8"><title>oddnet report</title></head>
-  <body>
-    <h1>oddnet report</h1>
-    <p>Packets: 10 | Flows: 2 | Findings: 1 (high 0, medium 1, low 0)</p>
-    <h2>Findings</h2>
-    <table>...</table>
-  </body>
-</html>
-```
-
-Limites: el informe escapa todo texto del trafico; un pcap con texto raro no
-rompe el HTML ni inyecta etiquetas.
+- **DNS amplification is only a heuristic**: it flags many or large answers,
+  including legitimate large TXT or DNSSEC responses. Check the queried name
+  and the source before acting on it.
 
 ## Development
 
