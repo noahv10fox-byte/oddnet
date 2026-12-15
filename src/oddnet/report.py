@@ -558,19 +558,24 @@ def summarize_protocols(records: object) -> list[dict]:
 
     buckets = {}
     for item in items:
+        packets: Any = None
+        byte_count: Any = 0
+        first_val: Any = 0.0
+        last_val: Any = 0.0
+        is_flow: bool = False
         if isinstance(item, Flow):
             proto = str(item.proto).lower()
             packets = item.packets
             byte_count = item.bytes
-            first = item.first_seen
-            last = item.last_seen
+            first_val = item.first_seen
+            last_val = item.last_seen
             is_flow = True
         elif isinstance(item, dict):
             proto = str(_record_value(item, ("proto", "protocol"), "")).lower()
             packets = _record_value(item, ("packets", "count"), None)
             byte_count = _record_value(item, ("bytes", "size", "length"), 0)
-            first = _record_value(item, ("first_seen", "first", "start"), 0.0)
-            last = _record_value(item, ("last_seen", "last", "end"), 0.0)
+            first_val = _record_value(item, ("first_seen", "first", "start"), 0.0)
+            last_val = _record_value(item, ("last_seen", "last", "end"), 0.0)
             is_flow = any(k in item for k in ("src", "dst", "source", "destination", "from", "to"))
             if packets is None:
                 packets = 1 if not is_flow else item.get("packets", 1)
@@ -585,14 +590,14 @@ def summarize_protocols(records: object) -> list[dict]:
         except (TypeError, ValueError):
             bytes_int = 0
         try:
-            first_f = float(first)
+            first_f = float(first_val)
         except (TypeError, ValueError):
             first_f = 0.0
         try:
-            last_f = float(last)
+            last_f = float(last_val)
         except (TypeError, ValueError):
             last_f = 0.0
-        bucket = buckets.get(proto)
+        bucket = buckets.get(proto)  # type: ignore[assignment]
         if bucket is None:
             bucket = {
                 "proto": proto,
@@ -653,6 +658,12 @@ def summarize_hosts(records: object) -> list[dict]:
         items = []
     buckets: dict[str, dict] = {}
     for item in items:
+        host: Any = ""
+        packets: Any = 1
+        byte_count: Any = 0
+        flows: Any = 0
+        first: Any = 0.0
+        last: Any = 0.0
         if isinstance(item, Flow):
             host = item.src
             packets = item.packets
@@ -754,6 +765,12 @@ def summarize_destinations(records: object) -> list[dict]:
         items = []
     buckets: dict[str, dict] = {}
     for item in items:
+        host: Any = ""
+        packets: Any = 1
+        byte_count: Any = 0
+        flows: Any = 0
+        first: Any = 0.0
+        last: Any = 0.0
         if isinstance(item, Flow):
             host = item.dst
             packets = item.packets
