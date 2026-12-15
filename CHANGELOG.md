@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.16.0] - 2026-12-15
+
+### Added
+
+- `dns-amplification` detector: a DNS response on port 53 with 10 or more
+  answers or at least 1024 answer bytes is flagged with score 70, catching
+  amplification and oversized DNS replies. Small responses, queries and
+  traffic on other ports are ignored.
+- 19 checks in total (was 18).
+
 ## [0.15.0] - 2026-12-15
 
 ### Added
