@@ -122,4 +122,4 @@ def test_module_entry_point_reports_version():
         check=False,
     )
     assert completed.returncode == 0
-    assert completed.stdout.strip() == "oddnet 0.16.0"
+    assert completed.stdout.strip() == "oddnet 0.17.0"
