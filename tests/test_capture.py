@@ -63,3 +63,14 @@ def test_arp_fields():
 def test_bad_magic_raises():
     with pytest.raises(CaptureError):
         packets_from_bytes(b"NOPE" + b"\x00" * 40)
+
+
+def test_ipv4_truncated_total_length_does_not_crash():
+    import struct
+
+    record = bytearray(frame(ipv4("10.0.0.1", "10.0.0.2", 6, tcp(1234, 80, 0x18, b"GET / HTTP/1.1\r\n"))))
+    # Corrupt the IPv4 total length so it is smaller than the header.
+    record[16:18] = struct.pack("!H", 19)
+    packets = packets_from_bytes(pcap_bytes([(1700000000.5, bytes(record))]))
+    assert len(packets) == 1
+    assert packets[0].payload == b""
