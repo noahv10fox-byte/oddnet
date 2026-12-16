@@ -17,5 +17,6 @@
   "tcp-attempt-repeat": "demo.pcap",
   "volume-outlier": "demo.pcap",
   "icmp-tunnel": "demo.pcap",
-  "dns-amplification": "demo.pcap"
+  "dns-amplification": "demo.pcap",
+  "udp-flood": "demo.pcap"
 }
