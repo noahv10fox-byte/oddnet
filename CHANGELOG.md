@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.18.0] - 2026-12-16
+
+### Changed
+- Rebuilt `detectors.py` (was corrupted) and restored clean detection pipeline.
+- `StreamingAnalyzer` now reassembles DNS-over-TCP on any port, improving
+  `dns-unusual-port` coverage.
+
 ## [0.17.0] - 2026-12-16
 
 ### Added
