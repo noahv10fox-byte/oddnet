@@ -76,6 +76,15 @@ def test_ipv4_truncated_total_length_does_not_crash():
     assert packets[0].payload == b""
 
 
+def test_ipv6_fragment_with_bad_reserved_bits_is_ignored():
+    from oddnet.samples import frame, ipv6, pcap_bytes
+
+    fragment = bytes([6, 1, 0, 0, 0, 0, 0, 1]) + b"payload"
+    record = frame(ipv6("fd00::1", "fd00::2", 44, fragment), ethertype=0x86DD)
+    packets = packets_from_bytes(pcap_bytes([(1700000000.5, record)]))
+    assert packets == []
+
+
 def test_ipv4_fragment_with_bad_offset_is_ignored():
     from oddnet.samples import frame, ipv4_fragment, pcap_bytes
 
