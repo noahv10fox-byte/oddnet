@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.24.0 (2026-12-16)
+
+- Harden IPv4/IPv6 fragment parsing: ignore non-final fragments whose payload
+  is not a multiple of eight bytes, per RFC 791 / RFC 8200.
+- Add regression tests `test_ipv4_fragment_with_bad_length_is_ignored` and
+  `test_ipv6_fragment_with_bad_length_is_ignored`.
+
 ## 0.23.0 (2026-12-16)
 
 - Harden IPv6 fragment parsing: ignore fragments whose reserved bits are set,

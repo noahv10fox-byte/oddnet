@@ -1,10 +1,3 @@
-"""Read pcap and pcapng files with the standard library only.
-
-The reader is passive: it opens a file, parses frames and yields packets.
-It opens no sockets and sends nothing. IPv4 and IPv6 fragments are held until
-they are complete, then decoded as one packet.
-"""
-
 from __future__ import annotations
 
 import gzip
@@ -387,6 +380,8 @@ def _decode_ipv4(ts, data, src_mac, dst_mac, vlan) -> Optional[Union[Packet, _Fr
     if fragment_offset or more_fragments:
         if more_fragments and (fragment_offset % 8):
             return None
+        if more_fragments and (len(body) % 8):
+            return None
         return _Fragment(
             ts=ts,
             src=src,
@@ -421,6 +416,9 @@ def _decode_ipv6(ts, data, src_mac, dst_mac, vlan) -> Optional[Union[Packet, _Fr
             # RFC 8200: the reserved byte and the two reserved bits in the
             # offset field must be zero; a fragment carrying them is malformed.
             if reserved != 0 or (offset_flags & 0x06) != 0:
+                return None
+            # Non-final fragments must carry a multiple of eight bytes.
+            if (offset_flags & 1) and (len(body) - 8) % 8:
                 return None
             return _Fragment(
                 ts=ts,
