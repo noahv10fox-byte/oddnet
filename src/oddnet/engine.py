@@ -157,7 +157,7 @@ class StreamingAnalyzer:
                 peers = self.scan_attempts[packet.src]
                 if len(peers) < 5000:
                     peers.add((packet.dst, packet.dport))
-            beacon_key = (packet.src, dst, packet.dport) if False else (packet.src, packet.dst, packet.dport)
+            beacon_key = (packet.src, packet.dst, packet.dport)
             if beacon_key in self.beacon_times or len(self.beacon_times) < MAX_AGGREGATE_KEYS:
                 stamps = self.beacon_times[beacon_key]
                 if len(stamps) < 500:
@@ -291,7 +291,10 @@ class StreamingAnalyzer:
         offset = 0
         while offset + 2 <= len(stream):
             length = struct.unpack("!H", stream[offset : offset + 2])[0]
-            if length == 0 or offset + 2 + length > len(stream):
+            if length == 0:
+                offset += 2
+                continue
+            if offset + 2 + length > len(stream):
                 break
             message = dns.parse_message(stream[offset + 2 : offset + 2 + length])
             if message is not None:
