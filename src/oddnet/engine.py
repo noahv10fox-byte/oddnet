@@ -253,7 +253,7 @@ class StreamingAnalyzer:
             flow.conflict = info.conflict
             flow.segments = []
             flow.segment_bytes = 0
-        if flow.proto == "tcp" and 53 in (flow.sport, flow.dport) and flow.stream:
+        if flow.proto == "tcp" and flow.stream and len(flow.stream) >= 2:
             self._tcp_dns(flow)
         single = {flow.key: flow}
         found: List[Finding] = []
