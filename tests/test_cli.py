@@ -59,7 +59,7 @@ def test_max_packets_stops_with_warning(tmp_path, capsys):
 
 
 def test_demo_writes_file(tmp_path):
-    target = tmp_path / "sample.pcap"
+    target = tmp_path / "demo.pcap"
     assert main(["demo", "--out", str(target)]) == 0
     assert target.stat().st_size > 0
 
@@ -122,4 +122,4 @@ def test_module_entry_point_reports_version():
         check=False,
     )
     assert completed.returncode == 0
-    assert completed.stdout.strip() == "oddnet 0.17.0"
+    assert completed.stdout.strip() == "oddnet 0.18.0"
