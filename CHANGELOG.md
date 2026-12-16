@@ -3,6 +3,12 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.19.0] - 2026-12-16
+
+### Fixed
+- TCP DNS reassembly now parses every DNS message in a stream (pipelined or
+  concatenated messages), instead of only the first one.
+
 ## [0.18.0] - 2026-12-16
 
 ### Changed
