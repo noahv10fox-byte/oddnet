@@ -3,6 +3,11 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.21.0] - 2026-12-16
+
+### Fixed
+- Hardened IPv4/IPv6 total-length handling and TCP data-offset validation in capture.
+
 ## [0.20.0] - 2026-12-16
 
 ### Fixed
@@ -31,7 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   traffic. Low-volume UDP stays quiet.
 - 20 checks in total (was 19).
 
-## [0.16.0] - 2026-12-15
+## [0.16.0] - 2026-12-16
 
 ### Added
 
@@ -41,7 +46,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   traffic on other ports are ignored.
 - 19 checks in total (was 18).
 
-## [0.15.0] - 2026-12-15
+## [0.15.0] - 2026-12-16
 
 ### Added
 
@@ -50,7 +55,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Public `summarize_protocols`, `summarize_hosts` and `summarize_destinations` helpers.
 - `schema_version` 7 in JSON output.
 
-## [0.14.0] - 2026-12-14
+## [0.14.0] - 2026-12-16
 
 ### Added
 
@@ -59,7 +64,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `schema_version` 6 in JSON output.
 - `summarize_conversations` helper for normalized conversation records.
 
-## [0.13.0] - 2026-12-14
+## [0.13.0] - 2026-12-16
 
 ### Added
 
