@@ -3,6 +3,12 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.20.0] - 2026-12-16
+
+### Fixed
+- Removed a dead undefined-name expression in TCP SYN handling.
+- TCP DNS reassembly now skips zero-length messages instead of stopping.
+
 ## [0.19.0] - 2026-12-16
 
 ### Fixed
@@ -165,7 +171,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - RECALL.md with measured flow-level malware recall and the false negatives
   explained one by one.
 - DNS over TCP, with the two-byte length prefix.
-- 16 detectors: port mismatch, DNS tunnel, DNS on a non-standard port,
+- 16 detectors: port mismatch, DNS on a non-standard port,
   NXDOMAIN burst, scan, ARP spoof, ARP flood, cleartext credentials, cleartext
   protocol, suspicious port, TCP flag anomaly, HTTP anomaly, TLS anomaly,
   beacon, volume outlier and ICMP tunnel.

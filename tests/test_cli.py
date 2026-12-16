@@ -68,7 +68,7 @@ def test_analyze_demo_writes_markdown(tmp_path):
     capture = tmp_path / "demo.pcap"
     capture.write_bytes(demo_capture())
     report = tmp_path / "report.md"
-    code = main(["analyze", str(capture), "--markdown", str(report), "--quiet"])
+    code = main(["analyze", str(capture), "--format", "markdown", "--out", str(report), "--quiet"])
     assert code == 1
     text = report.read_text(encoding="utf-8")
     assert text.startswith("# oddnet report")
@@ -79,8 +79,7 @@ def test_analyze_demo_writes_markdown(tmp_path):
 def test_analyze_clean_writes_markdown(tmp_path):
     capture = tmp_path / "clean.pcap"
     capture.write_bytes(clean_capture())
-    report = tmp_path / "report.md"
-    code = main(["analyze", str(capture), "--markdown", str(report), "--quiet"])
+    code = main(["analyze", str(capture), "--format", "markdown", "--out", str(report), "--quiet"])
     assert code == 0
     assert "No findings above the score threshold" in report.read_text(encoding="utf-8")
 
@@ -122,4 +121,4 @@ def test_module_entry_point_reports_version():
         check=False,
     )
     assert completed.returncode == 0
-    assert completed.stdout.strip() == "oddnet 0.19.0"
+    assert completed.stdout.strip() == "oddnet 0.20.0"
