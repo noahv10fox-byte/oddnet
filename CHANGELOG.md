@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.17.0] - 2026-12-16
+
+### Added
+
+- `udp-flood` detector: a single source sending 100 or more UDP packets to
+  one destination is flagged, catching UDP floods and amplification-style
+  traffic. Low-volume UDP stays quiet.
+- 20 checks in total (was 19).
+
 ## [0.16.0] - 2026-12-15
 
 ### Added
