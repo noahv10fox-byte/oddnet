@@ -417,7 +417,11 @@ def _decode_ipv6(ts, data, src_mac, dst_mac, vlan) -> Optional[Union[Packet, _Fr
         body = b""
     while next_header in (0, 43, 60, 44) and len(body) >= 8:
         if next_header == 44:
-            frag_next, _reserved, offset_flags, ident = struct.unpack("!BBHI", body[:8])
+            frag_next, reserved, offset_flags, ident = struct.unpack("!BBHI", body[:8])
+            # RFC 8200: the reserved byte and the two reserved bits in the
+            # offset field must be zero; a fragment carrying them is malformed.
+            if reserved != 0 or (offset_flags & 0x06) != 0:
+                return None
             return _Fragment(
                 ts=ts,
                 src=src,
