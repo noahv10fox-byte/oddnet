@@ -1,3 +1,7 @@
+## 0.24.2 (2026-12-17)
+
+- Treat zlib errors from corrupt gzip streams as CaptureError.
+
 ## 0.24.1 (2026-12-17)
 
 - Turn gzip read errors into CaptureError instead of propagating.

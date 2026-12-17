@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import zlib
 import socket
 import struct
 from dataclasses import dataclass
@@ -84,7 +85,7 @@ def read_packets(path: str) -> Iterator[Packet]:
             try:
                 with gzip.open(raw, "rb") as gz:
                     yield from _read_stream(gz)
-            except (OSError, EOFError) as exc:
+            except (OSError, EOFError, zlib.error) as exc:
                 raise CaptureError(f"cannot read gzip stream: {exc}") from None
             return
         raw.seek(0)
@@ -469,7 +470,9 @@ def _decode_l4(ts, src, dst, protocol, body, size, src_mac, dst_mac, vlan) -> Op
             return Packet(proto="udp", **base)
         sport, dport, length = struct.unpack("!HHH", body[:6])
         payload = body[8:length] if length >= 8 else body[8:]
-        return Packet(proto="udp", sport=sport, dport=dport, payload=payload, **base)
+        return Packet(
+            proto="udp", sport=sport, dport=dport, payload=payload, **base
+        )
     if protocol == 1:
         payload = body[8:] if len(body) >= 8 else b""
         return Packet(proto="icmp", payload=payload, **base)
