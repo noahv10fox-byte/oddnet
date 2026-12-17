@@ -470,9 +470,7 @@ def _decode_l4(ts, src, dst, protocol, body, size, src_mac, dst_mac, vlan) -> Op
             return Packet(proto="udp", **base)
         sport, dport, length = struct.unpack("!HHH", body[:6])
         payload = body[8:length] if length >= 8 else body[8:]
-        return Packet(
-            proto="udp", sport=sport, dport=dport, payload=payload, **base
-        )
+        return Packet(proto="udp", sport=sport, dport=dport, payload=payload, **base)
     if protocol == 1:
         payload = body[8:] if len(body) >= 8 else b""
         return Packet(proto="icmp", payload=payload, **base)
