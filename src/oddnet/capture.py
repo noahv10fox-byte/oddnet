@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import gzip
 import io
-import zlib
 import socket
 import struct
+import zlib
 from dataclasses import dataclass
 from typing import IO, Any, Dict, Iterator, Optional, Tuple, Union
 
