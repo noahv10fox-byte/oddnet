@@ -32,7 +32,7 @@ def test_vlan_and_ipv6_udp():
         ethertype=0x86DD,
         vlan=42,
     )
-    packet = packets_from_bytes(pcap_bytes([(1700000000.5, record)]))[0]
+    packet = packets_from_bytes(pcap_bytes([(1.0, record)]))[0]
     assert packet.vlan == 42
     assert packet.src == "fd00::1"
     assert packet.dport == 53
@@ -52,7 +52,7 @@ def test_arp_fields():
         arp(2, b"\x02\x00\x00\x00\x00\x0a", "10.0.0.1", "10.0.0.50"),
         ethertype=0x0806,
     )
-    packet = packets_from_bytes(pcap_bytes([(1700000000.5, record)]))[0]
+    packet = packets_from_bytes(pcap_bytes([(1.0, record)]))[0]
     assert packet.proto == "arp"
     assert packet.arp_sender_ip == "10.0.0.1"
     assert packet.arp_sender_mac == "02:00:00:00:00:0a"

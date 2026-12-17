@@ -1,3 +1,10 @@
+"""Read pcap and pcapng files with the standard library only.
+
+The reader is passive: it opens a file, parses frames and yields packets.
+It opens no sockets and sends nothing. IPv4 and IPv6 fragments are held until
+they are complete, then decoded as one packet.
+"""
+
 from __future__ import annotations
 
 import gzip
@@ -187,7 +194,7 @@ def _iter_pcapng(stream: IO[bytes], fragments: Dict[Tuple[str, str, int, int], d
                     linktype, _ts = interfaces[0]
                     caplen = struct.unpack(endian + "I", body[:4])[0]
                     data = body[4 : 4 + caplen]
-                    item = _decode(0.0, linktype, data)
+                    item = _decode(ts, linktype, data)
                     packet = _resolve_fragment(item, fragments)
                     if packet is not None:
                         packet.raw = data
@@ -483,7 +490,7 @@ def read_pcap_format(path: str) -> tuple:
         stream.seek(0)
         global_header = stream.read(24)
         if len(global_header) < 24:
-            raise CaptureError("truncated pcap header")
+            raise CaptureError("truncated capture")
         return endian, scale, global_header
 
 

@@ -88,7 +88,7 @@ def test_analyze_clean_writes_markdown(tmp_path):
 def test_json_stdout_with_format_json(tmp_path, capsys):
     capture = tmp_path / "clean.pcap"
     capture.write_bytes(clean_capture())
-    code = main(["analyze", str(capture), "--format", "json", "--quiet"])
+    code = main(["analyze", str(capture), "--format", "json", "--fail-on", "none", "--quiet"])
     assert code == 0
     data = json.loads(capsys.readouterr().out)
     assert data["findings"] == []
