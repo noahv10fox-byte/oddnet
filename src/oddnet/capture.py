@@ -81,8 +81,11 @@ def read_packets(path: str) -> Iterator[Packet]:
         head = raw.read(4)
         if head[:2] == b"\x1f\x8b":
             raw.seek(0)
-            with gzip.open(raw, "rb") as gz:
-                yield from _read_stream(gz)
+            try:
+                with gzip.open(raw, "rb") as gz:
+                    yield from _read_stream(gz)
+            except (OSError, EOFError) as exc:
+                raise CaptureError(f"cannot read gzip stream: {exc}") from None
             return
         raw.seek(0)
         yield from _read_stream(raw)

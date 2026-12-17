@@ -1,3 +1,7 @@
+## 0.24.1 (2026-12-17)
+
+- Turn gzip read errors into CaptureError instead of propagating.
+
 # Changelog
 
 ## 0.24.0 (2026-12-16)
